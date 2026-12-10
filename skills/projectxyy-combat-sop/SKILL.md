@@ -28,10 +28,10 @@ description: >-
    - 调用 `refresh_unity`（`compile: "request", wait_for_ready: true`）；触发脚本重编时它可能先返回 `resulting_state: "compiling"`（异步不阻塞），随后须用 `editor_state` 确认 `is_compiling == false && is_updating == false && ready_for_tools == true`。
    - 编译就绪后调用 `read_console`（`types: ["error"]` 等）核对编译/导入报错，并可抽查 `gas_ga_query` 验证新资产加载。
    - **Mac Console 已知噪音**：本机未装 Houdini 时 Console 常驻 1 条 `Could not find Houdini Engine library at /Applications/Houdini/Houdini20.5.487`（`HEU_Platform.cs`），属已知环境噪音，验收时重点确认 **0 条本次新增编译/资产导入报错**。
-5. **严禁手改 Unity YAML，明确走 `tz-unity` MCP / Unity 原生管线**（`Assets/Packages/Frameworks/GameplayAbilities/Editor/Mcp/`、`Assets/Editor/skill_editor/mcp/`）：
-   - **硬性禁令**：严禁对任何 Unity `.asset` / `.playable`（含 Timeline/TimeAction、GA/GE/Tag/MMC、流图、行为树、`skill_data`/`bullet_data`、分组索引等）直接做文本/正则级 YAML 手术（历史案例：2026-12-04 曾因正则改 `skill_group_name:` 多插换行导致 6 个 `bullet_data_711xx.asset` 触发 `Unable to parse file` 解析崩盘）。若当前 MCP 缺少对应写工具，须明确告知用户改在 Unity 编辑器内操作或先补齐 MCP 工具，不得擅自降级手改 YAML（仅允许抢修已被破坏导致 Unity 无法反序列化的坏文件，修完须立即 `refresh_unity` + `read_console` 验零报错）。
+5. **Unity 资产优先走 `tz-unity` MCP / 原生管线；Timeline 暂无写工具时允许受控改 `.playable` + 走项目官方导出**（`Assets/Packages/Frameworks/GameplayAbilities/Editor/Mcp/`、`Assets/Editor/skill_editor/mcp/`）：
+   - **安全红线**：严禁对 Unity YAML 做无边界粗暴正则批量替换（历史案例：2026-12-04 曾因正则改 `skill_group_name:` 多插换行导致 6 个 `bullet_data_711xx.asset` 触发 `Unable to parse file` 解析崩盘），且**严禁手改运行时导出的 `time_action/*.asset`**。在 `tz-unity` 尚无 Timeline 写工具时，允许对 `.playable` 做精准、上下文锚定的字段修改，但改完必须立即 `refresh_unity` + `read_console` 验零解析报错，再通过项目官方 TimeAction 导出管线重新生成 `.asset`。
    - **GAS 写/查工具**：`gas_tag_batch_create`（批量建冷却 Tag 首选：`action: "create"`、**`Names` 必须传 JSON 字符串数组**，严禁传 JSON 字符串、`FailureMode: "stop_on_error"`、`GenerateCode: true`、`RefreshAssetDatabase: true`）、`gas_ga_create`、`gas_ge_create`、`gas_mmc_create`、`gas_spell_editor_sync`（同步生成 `skill_data_<tid>.asset`、注册分组并投影 `ResSpellNew`）、`gas_ga_query`（`action: "get"` 时标识符参数大写开头 `Path`/`Guid`/`UniqueName`/`Name`）、`gas_ge_query`、`gas_tag_query`、`gas_asset_query`。
-   - **Timeline / 阵型 / 行为树 / ECA 工具**：`timeline_query`、`phalanx_context` / `phalanx_explain` / `phalanx_schema` / `phalanx_recommend`、`bt_*`（完整编辑会话流）、`eca_builder`、`paradoxnotion_graph_query`。**修改 Timeline 必须同时包含 `.playable` 与导出的 `.asset` 两侧同步更新并纳入同一 CL**，经 Unity 原生序列化与官方 TimeAction 导出管线落盘（严禁只改单侧，也严禁手改任一侧 YAML）。
+   - **Timeline / 阵型 / 行为树 / ECA 工具**：`timeline_query`、`phalanx_context` / `phalanx_explain` / `phalanx_schema` / `phalanx_recommend`、`bt_*`（完整编辑会话流）、`eca_builder`、`paradoxnotion_graph_query`。**修改 Timeline 必须同时包含 `.playable` 与官方导出的 `.asset` 两侧同步更新并纳入同一 CL**（严禁只改单侧，严禁手改导出的 `.asset`）。
 
 ---
 
@@ -61,7 +61,7 @@ description: >-
 
 ### 2.2 功法技能批量拆 `1–3 级` 与自检避坑
 - **ID 与隔离口径**：原技能保留原 ID 作为 `1级`（但须从共用 `70xxx` GA/流图/Timeline 彻底独立），`2级`/`3级` 分配经全表查重确认空闲的新 ID；**不动原共享 `70xxx` 资产及 NPC 镜像行（如 `72xxx`/`73xxx`）**。
-- **严禁脚本正则手改 Unity YAML**：所有 GA / GE / Tag / `skill_data` / `bullet_data` / Timeline `.playable` 与 `.asset` 均走 `tz-unity` MCP 或 Unity Editor 原生序列化与 TimeAction 导出管线落盘，禁止用 Python 正则批量手改 YAML。
+- **受控改 `.playable` + 官方导出**：GAS / `skill_data` / `bullet_data` 优先走 `tz-unity` MCP，禁止用无边界正则批量手改 YAML；Timeline 在暂无写工具时可精准修改 `.playable` 后走 Unity 官方 TimeAction 导出管线生成 `.asset`，严禁直接手改导出的 `.asset`。
 - **拆完必须让 Unity 重新导入**：调用 `refresh_unity` 完成导入与编译，否则运行期 `TimeActionGroup.TryLoad` / 资源索引会静默失败。
 - **成对自检（注意参数与历史噪音）**：
   ```bash
@@ -148,3 +148,16 @@ description: >-
    - `tz-unity` 在线时已执行 `refresh_unity` → `editor_state` 就绪 → `read_console` 确认 0 新增报错；
    - 未留临时 `.cs` 修改，未执行 `p4 submit` 或 `xyy-submit submit`；
    - 写清改动文件列表、实质 diff、验证证据、并发风险与待确认项。
+
+---
+
+## 7. 人文台词、起名工作与《凡尘劫·叙事知识库》联动（强制）
+
+凡战斗策划工作涉及**新建/修改技能名、招式名、功法名、Buff 名、法宝/丹药/器物名、怪物/NPC 名、技能/物品描述短注**，或涉及**战斗台词、战斗叙事合集、BOSS 阶段语音、画外音、对白与 OS**：
+
+1. **必须先加载同插件叙事技能**：[`chi-wentao-narrative-style`](../chi-wentao-narrative-style/SKILL.md)，并按需读取其 `references/cultivation-design.md`、`references/core-style.md`、`references/forms.md`。
+2. **必须先检索【凡尘劫·叙事知识库】（只读访客 API，免鉴权）**：
+   - `base`：`http://192.168.20.246:8080`
+   - `GET {base}/api/tree`（目录树）｜`GET {base}/api/search?q={关键词}`（全文搜索）｜`GET {base}/api/file?path={相对路径}`（读文档）｜`GET {base}/api/download?path={相对路径}`（下载原文）
+   - 严禁调用上传/编辑/删除接口；若网络不可达须向策划声明尚未完成知识库设定校验。
+3. **核心红线**：从修真世界机理与既有宗门/地域谱系出发起名和写台词，严禁武侠/普通古代逻辑套修真词，严禁 AI 空洞玄幻大词（如“宿命/永恒/深邃/苍穹”）、热血宣言与翻案腔。
