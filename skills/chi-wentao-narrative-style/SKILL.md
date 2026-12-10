@@ -23,15 +23,26 @@ description: >-
   - **读文档**：`GET {base}/api/file?path={相对路径}`
   - **全文搜索**：`GET {base}/api/search?q={关键词}`
   - **下载原文**：`GET {base}/api/download?path={相对路径}`
-- **权限与调用约束**：
+- **权限与调用约束（已实测）**：
   1. **严格只读**：仅有浏览、检索、下载权限，禁止调用上传、编辑、删除接口。
-  2. **中文参数 URL 编码**：调用含中文路径或关键词时必须编码，例如：
+  2. **标准调用方式（必加 `--noproxy '*'` 防本地代理劫持，`/api/file` 返回 JSON 取 `.content`）**：
      ```bash
-     curl -sS --max-time 5 "http://192.168.20.246:8080/api/tree"
-     curl -sS --get --max-time 5 "http://192.168.20.246:8080/api/search" --data-urlencode "q=关键词"
-     curl -sS --get --max-time 5 "http://192.168.20.246:8080/api/file" --data-urlencode "path=相对路径"
+     # 1) 查看顶层与二级目录结构（全量树较大，务必通过 jq 过滤，勿裸打全树）
+     curl -sS --noproxy '*' --max-time 5 "http://192.168.20.246:8080/api/tree" \
+       | jq '[.tree.children[] | {name, path, subdirs: [.children[]? | select(.type=="dir") | .name]}]'
+     # 2) 全文关键词检索
+     curl -sS --noproxy '*' --get --max-time 5 "http://192.168.20.246:8080/api/search" \
+       --data-urlencode "q=关键词" | jq '.results[:10]'
+     # 3) 读取权威文档正文（path 支持正斜杠 /，响应为 JSON，用 jq -r '.content' 提取正文）
+     curl -sS --noproxy '*' --get --max-time 5 "http://192.168.20.246:8080/api/file" \
+       --data-urlencode "path=01_实体库/README.md" | jq -r '.content'
      ```
-  3. **离线 / 不可达兜底纪律**：若当前网络或沙盒环境无法连接 `192.168.20.246:8080`，必须向用户明确声明「当前知识库不可达，尚未核验既有设定库」，并将新拟专名或存疑设定标为「待核对知识库 / 待主创裁决」，严禁把未经核实的编造设定直接写成既定事实。
+  3. **StoryBible 权威检索优先级**（遵循知识库根目录 `AGENTS.md`）：
+     - **最高叙事准绳**：`02_设定文档/Soul.md`（母题「凡人 · 逆天改命 · 因果」与「各渡其劫，天劫为账」；「天」是恒常规则而非具象反派；NPC 行为由其「劫」驱动，无脸谱化绝对善恶）。
+     - **设定单一真相源（优先查）**：`01_实体库/`（`人物/` 人物卡、`名词/` 功法/器物/地名卡、`势力/`、`方法/`、`脉络/`），其次查展开文档 `02_设定文档/` 与 `段一台词配音整理.xlsx` 等参考。
+  4. **macOS 局域网权限排障 & 离线兜底**：
+     - 若 macOS 终端报 `Immediate connect fail for 192.168.20.246: No route to host`（1ms 拒绝），系 macOS **系统设置 → 隐私与安全性 → 本地网络（Local Network）** 未开启 **Antigravity** 开关，提醒用户开启即可。
+     - 若因不在公司内网导致确实不可达，必须向用户明确声明「当前不在内网/知识库不可达，尚未核验既有实体库」，并将新拟专名或存疑设定标为「待核对知识库 / 待主创裁决」，严禁把未经核实的编造设定直接写成既定事实。
 
 ---
 

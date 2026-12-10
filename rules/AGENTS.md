@@ -71,8 +71,9 @@
 - **人文台词、起名工作与修真叙事文风 SOP**（所有台词、起名、物品短注、书信/玉简/手札/剧本/去 AI 修订必读）：
   - `~/.gemini/config/plugins/projectxyy-combat/skills/chi-wentao-narrative-style/SKILL.md`（及同目录 `references/cultivation-design.md`、`core-style.md`、`forms.md`、`examples.md`、`fanren-method.md`、`revision-and-ai.md`）
   - **【凡尘劫·叙事知识库】（访客只读免鉴权，仅限浏览/检索/下载，禁止上传/编辑/删除）**：
-    - `base`：`http://192.168.20.246:8080`
-    - 目录树：`GET {base}/api/tree` ｜ 读文档：`GET {base}/api/file?path={相对路径}` ｜ 全文搜索：`GET {base}/api/search?q={关键词}` ｜ 下载原文：`GET {base}/api/download?path={相对路径}`（中文参数注意 `--data-urlencode`）
+    - `base`：`http://192.168.20.246:8080`（`curl` 必加 `--noproxy '*'`；macOS 若报 1ms `No route to host`，需在「系统设置 → 隐私与安全性 → 本地网络」开启 Antigravity）
+    - 目录树：`GET {base}/api/tree`（用 `jq` 过滤）｜ 读文档：`GET {base}/api/file?path={相对路径}`（取 `jq -r '.content'`）｜ 全文搜索：`GET {base}/api/search?q={关键词}` ｜ 下载原文：`GET {base}/api/download?path={相对路径}`
+    - 检索优先级：先守 `02_设定文档/Soul.md` 铁则，查设定/命名/人设优先读单一真相源 `01_实体库/`（`人物/`、`名词/`、`势力/`、`脉络/`），再读 `02_设定文档/`。
 - **插件 GitHub 持续迭代与同步**：本插件托管于 `https://github.com/RyanJC0416/projectxyy-combat`，已内置 `SessionStart` 后台静默拉取（30 分钟节流 + 本地有未提交改动时不覆盖）；如需立即同步，运行 `node ~/.gemini/config/plugins/projectxyy-combat/scripts/sync_sop.mjs --force`；迭代规则/SOP 后直接在该插件目录 `git commit && git push` 即可全端分发。
 
 ---
