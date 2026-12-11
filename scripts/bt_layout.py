@@ -75,6 +75,47 @@ def parse_yaml_str(raw: str) -> str:
     return raw
 
 
+SINGLE_LINE_TASKS = {
+    'PickListElementVector3',
+    'SetInt',
+    'CheckInt',
+    'CheckUint64',
+    'SetVariableString',
+    'CondWorldDisBetweenUnitAndUnit',
+    'AiChangeMonsterGeneralSlotFabao',
+    'AiGasHasTag',
+    'AiRaiseBattlePerformanceLevelEvent',
+    'AiSetBossShieldIconCount',
+}
+
+
+def estimate_task_size(scls: str, sbody: str) -> tuple[float, float]:
+    base_w, base_h = TASK_SIZE.get(scls, (180, 80))
+    bvars = [
+        '$' + (parse_yaml_str(v).split('#', 1)[1] if '#' in parse_yaml_str(v) else parse_yaml_str(v))
+        for v in re.findall(r'_name: ([^\n]+)\n\s*_targetVariableID:', sbody)
+        if parse_yaml_str(v)
+    ]
+    lits = [
+        parse_yaml_str(v)
+        for v in re.findall(r'_value: ("[^"]+"|[^\n{[\s][^\n]*)', sbody)
+        if len(parse_yaml_str(v)) > 2 and not parse_yaml_str(v).replace('.', '').replace('-', '').isdigit()
+    ]
+    tags = [
+        parse_yaml_str(v)
+        for v in re.findall(r'_name: ([^\n]+)', sbody)
+        if parse_yaml_str(v) and '.' in parse_yaml_str(v)
+    ]
+    tokens = bvars + lits + tags
+    if scls in SINGLE_LINE_TASKS and tokens:
+        line_w = text_w(' '.join(tokens)) + 100.0
+        base_w = max(base_w, min(line_w, 480.0))
+    elif tokens:
+        max_tok = max(text_w(x) for x in tokens) + 60.0
+        base_w = max(base_w, min(max_tok, 420.0))
+    return base_w, base_h
+
+
 def estimate_node_size(nr: str, refs: dict) -> tuple[int, int]:
     cls, body = refs[nr]
     cm_m = re.search(r'^\s+_comment: (.*?)(?=\n        [a-zA-Z_]|\Z)', body, re.S | re.M)
@@ -100,8 +141,8 @@ def estimate_node_size(nr: str, refs: dict) -> tuple[int, int]:
                 task_count = max(task_count, len(sub_items))
                 w = max(w, 240)
                 h = max(h, 48 + 22 * max(1, task_count))
-            elif scls in TASK_SIZE:
-                tw, th = TASK_SIZE[scls]
+            else:
+                tw, th = estimate_task_size(scls, sbody)
                 w = max(w if cls in ('Interruptor', 'ConditionalEvaluator') else 100, tw)
                 h = max(h if cls in ('Interruptor', 'ConditionalEvaluator') else 60, th)
         if cls in ('Interruptor', 'ConditionalEvaluator'):
