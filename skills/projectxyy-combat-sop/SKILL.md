@@ -91,16 +91,33 @@ description: >-
    - `localBlackboard` 会整体覆盖资产本地黑板，不可传空 `{}` 覆盖；
    - 必须保留 `ShardBlackboardName`；
    - 若工作区缺少 `Assets/Editor/BtJsonImportWatch.cs`，源码见 [combat_agent_handoff.md §8.1](./references/combat_agent_handoff.md)。
-3. **行为树排版规范与防重叠方法（强制）**：
+3. **行为树排版与模块注释框规范（强制：所有行为树新建或改动均须执行）**：
    - **为什么不能用固定偏移**：NodeCanvas 中节点宽高（`node.rect.size`）仅在 `OnGUI` 绘制时临时计算、不序列化进 `.asset`（`Editor.Node.cs`），且默认图标模式下节点框内**不渲染 `_name` 标题**，只渲染图标 + 任务 `info` 摘要（实测尺寸：Composite `~100×48`、Decorator `~100×68`、标准 Action `~120–220×64–96`、宽 Condition/SubTree `~260–280×68–80` + 底部 `_comment` 注释框高度）。`bt_patch` 默认增量插入常把多个节点堆叠在同一坐标，交付前必须重排。
-   - **标准算法与约束**：按各节点真实图标模式尺寸（或 `--uniform-max` 统一最大节点尺寸标准）配合**同层 Y 齐平 + Reingold-Tilford 多层轮廓紧凑算法**重排（默认 `H_GAP = 40px`、`V_GAP = 60px`、`20px` 网格吸附，根节点归中 `(0, 0)`、`_translation = {600, 100}`）；**必须严格保持每个父节点下子节点从左到右的 X 顺序与原 `_connections` 执行顺序完全一致（`x_inv == 0`）**，并经全局两两 AABB 碰撞断言零重叠（`overlaps == 0`）。
+   - **标准排版算法与约束**：按各节点真实图标模式尺寸（或 `--uniform-max` 统一最大节点尺寸标准）配合**同层 Y 齐平 + Reingold-Tilford 多层轮廓紧凑算法**重排（默认 `H_GAP = 40px`、`V_GAP = 60px`、`20px` 网格吸附，根节点归中 `(0, 0)`、`_translation = {600, 100}`）；**必须严格保持每个父节点下子节点从左到右的 X 顺序与原 `_connections` 执行顺序完全一致（`x_inv == 0`）**，并经全局两两 AABB 碰撞断言零重叠（`overlaps == 0`）。
    - **直接复用现成脚本（禁止裸手算坐标）**：
      ```bash
      python3 ~/.gemini/config/plugins/projectxyy-combat/scripts/bt_layout.py --dry-run <bt.asset 或目录>
      python3 ~/.gemini/config/plugins/projectxyy-combat/scripts/bt_layout.py --fix-clone-name <bt.asset 或目录>
      ```
    - **清理 `m_Name` 叠加 `(Clone)` 残留**：`tz-unity` `bt_patch` / `bt_rollback_edit` 内部用 `Object.Instantiate` 做回滚快照并在失败回滚时 `EditorUtility.CopySerialized` 覆写原资产，会往 `.asset` 第 13 行 `m_Name` 叠加 `(Clone)` 后缀；交付前用上述 `--fix-clone-name` 一并恢复为文件名，随后 `refresh_unity` + `read_console` 验零报错。
-   - **逻辑模块注释框（`CanvasGroup`）规范（强制）**：行为树不得裸奔无注释框；应按**真实逻辑模块粒度**划分 `_canvasGroups`（既禁止全树套一个大框，也禁止每 2～3 个节点拆过碎微框），开启 **`autoGroup: 1`**（`Autosize`）并按 NodeCanvas 官方 `ExpandBy(30, 65, 30, 30)` 边距计算初始 `rect`、配合淡色半透明底色（`alpha ≈ 0.14`）区分模块职责；相邻模块间水平至少留 `100px`、模块顶层与上层父节点至少留 `100px`，确保 `CanvasGroup` 彼此不相交且绝不误框外部节点。
+   - **逻辑模块注释框（`_canvasGroups`）写法与强制规范（所有行为树必配）**：
+     - **划分粒度**：严格按**真实战斗/行为逻辑模块**划框（例如「入场布阵+挂盾」「转场吸星连击」「第1/2/3轮法宝+远程对峙」「QTE破盾窗口」「碎盾受击等待」「清旧盾转段」「近身击退」「阶段招式循环」等）；**严禁整棵树只套 1 个大框，也严禁每 2～3 个孤立节点乱拆微框**。
+     - **自动大小与边距公式**：必须开启 **`autoGroup: 1`**（NodeCanvas `Autosize`），初始 `rect` 按 NodeCanvas 源码 `CanvasGroup(NC).cs:50` 官方公式 `ExpandBy(30, 65, 30, 30)` 计算（左减 `30`、顶减 `65` 含 25px 标题栏、右加 `30`、底加 `30`，宽度至少覆盖 `标题文字宽 + 110px` 防止遮挡右上角 `Autosize` 勾选框）。
+     - **防碰撞间距与 4 项断言**：排版时不同模块间水平留白 `MODULE_GAP >= 100px`（`30 + 40 + 30`）、有框体起始的层级上方垂直留白 `V_GAP_GROUP_TOP >= 100px`（`> 65px` 框顶）；写入前必须断言：**① 节点两两零重叠；② 子节点 X 序零反转；③ 每个框完整包裹本模块全部节点且不触碰任何外部节点（防 `autoGroup: 1` 误吸邻近节点）；④ 框体两两严格不相交**。
+     - **标准 YAML 写法**（位于 `_graphSource` 内 `_connections:` 与 `_localBlackboard:` 之间，中文用 `\uXXXX` 转义）：
+       ```yaml
+           _canvasGroups:
+           - name: "\u5165\u573A\u5E03\u9635+\u63021\u5C42\u76FE"
+             rect:
+               serializedVersion: 2
+               x: -1200
+               y: 75
+               width: 860
+               height: 460
+             color: {r: 0.2, g: 0.55, b: 0.95, a: 0.14}
+             autoGroup: 1
+       ```
+     - **推荐语义配色（淡色半透明 `a: 0.14`，适配 Unity 深色皮肤）**：入场/布阵/穿盾/装槽 蓝 `{0.20, 0.55, 0.95, 0.14}`｜吸星/索敌/近身反打 橙 `{0.95, 0.60, 0.15, 0.14}`｜法宝轮次/核心循环/阶段调度 紫 `{0.65, 0.35, 0.95, 0.14}`｜QTE/癫狂/关键机制 红 `{0.95, 0.25, 0.25, 0.14}`｜受击等待/保护/清盾转段 青 `{0.20, 0.80, 0.55, 0.14}`。
 4. **黑板技能名三端一致（强制）**：行为树共享/本地黑板上所有 `技能GA#` 变量名必须与 Excel `ResSpellNew` `#` 列及 `skill_data_<tid>.asset` 的 `skillName` 严格一致（格式 `技能GA#<技能名>`），不得残留重复指向同一 GA 的冗余变量。
 
 ---
@@ -156,7 +173,7 @@ description: >-
 2. **交付自检**：
    - 所有 `edit` 状态文件经 `p4 fstat` 验证 `haveRev == headRev`，且 `p4 resolve -n` 为空；
    - `check_timeaction_pairs.py` 过滤确认本次涉及 ID 0 孤儿、0 未导出且 `_name == 文件名`；
-   - 涉及行为树时已跑 `bt_layout.py` 完成防重叠紧凑排版（`overlaps == 0`、`x_inv == 0`、`m_Name` 无 `(Clone)`），且技能名在 Excel `ResSpellNew`、`skill_data_<tid>.asset`、行为树黑板 `技能GA#<技能名>` 三端 100% 一致；
+   - **所有行为树**交付前必过两项检查：① 已跑 `bt_layout.py --fix-clone-name` 完成防重叠紧凑排版（`overlaps == 0`、`x_inv == 0`、`m_Name` 无 `(Clone)`）；② 已按逻辑模块补全 `_canvasGroups` 注释框（`autoGroup: 1`、框体互不重叠、不误框外部节点）；且技能名在 Excel `ResSpellNew`、`skill_data_<tid>.asset`、行为树黑板 `技能GA#<技能名>` 三端 100% 一致；
    - 新增/改动文件（含 `skill_data`/`bullet_data`/分组索引与全部 `.meta`）全部在自己的新 pending CL 内，无 `.bytes` 混入，相关目录 `p4 status` 无遗漏、无无关重序列化 `.playable` 混入（含 `@`/`#`/`%`/`*` 的 P4 路径注意转义为 `%40` 等）；
    - `tz-unity` 在线时已执行 `refresh_unity` → `editor_state` 就绪 → `read_console` 确认 0 新增报错；
    - 未留临时 `.cs` 修改，未执行 `p4 submit` 或 `xyy-submit submit`；
