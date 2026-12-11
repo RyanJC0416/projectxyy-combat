@@ -100,6 +100,7 @@ description: >-
      python3 ~/.gemini/config/plugins/projectxyy-combat/scripts/bt_layout.py --fix-clone-name <bt.asset 或目录>
      ```
    - **清理 `m_Name` 叠加 `(Clone)` 残留**：`tz-unity` `bt_patch` / `bt_rollback_edit` 内部用 `Object.Instantiate` 做回滚快照并在失败回滚时 `EditorUtility.CopySerialized` 覆写原资产，会往 `.asset` 第 13 行 `m_Name` 叠加 `(Clone)` 后缀；交付前用上述 `--fix-clone-name` 一并恢复为文件名，随后 `refresh_unity` + `read_console` 验零报错。
+   - **逻辑模块注释框（`CanvasGroup`）规范（强制）**：行为树不得裸奔无注释框；应按**真实逻辑模块粒度**划分 `_canvasGroups`（既禁止全树套一个大框，也禁止每 2～3 个节点拆过碎微框），开启 **`autoGroup: 1`**（`Autosize`）并按 NodeCanvas 官方 `ExpandBy(30, 65, 30, 30)` 边距计算初始 `rect`、配合淡色半透明底色（`alpha ≈ 0.14`）区分模块职责；相邻模块间水平至少留 `100px`、模块顶层与上层父节点至少留 `100px`，确保 `CanvasGroup` 彼此不相交且绝不误框外部节点。
 4. **黑板技能名三端一致（强制）**：行为树共享/本地黑板上所有 `技能GA#` 变量名必须与 Excel `ResSpellNew` `#` 列及 `skill_data_<tid>.asset` 的 `skillName` 严格一致（格式 `技能GA#<技能名>`），不得残留重复指向同一 GA 的冗余变量。
 
 ---
