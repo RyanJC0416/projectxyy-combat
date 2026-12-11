@@ -31,8 +31,8 @@
 
 | 任务类型 | 标准做法 |
 |---|---|
-| **新建 / 拆分技能** | 全链成套（大表 + 小表 + GA + 冷却 GE/Tag + 流图 + 技能/子弹 `.playable`/`.asset` + `skill_data`/`bullet_data` + 分组注册 + `.meta`）；GAS 资产优先走 `tz-unity` MCP（`gas_tag_batch_create` / `gas_ga_create` / `gas_ge_create` / `gas_spell_editor_sync`），Timeline 可精准改 `.playable` 后**走项目官方 TimeAction 导出生成 `.asset`**（严禁粗暴正则批改或手改导出 `.asset`）；功法拆 1–3 级保留原 ID 作 1 级并脱离共用 `70xxx`，不动 `70xxx` 与 NPC 镜像 |
-| **改 / 建行为树** | 优先走 `tz-unity` `bt_*` MCP，或走导出 JSON → `Assets/` 外修改 → `bt_json_tool.py verify` → 备份 `.asset/.meta/.json` → 写 `Temp/bt_import_once.txt`（C0 `SaveSerializedJsonData`） |
+| **新建 / 拆分技能** | 全链成套（大表 + 小表 + GA + 冷却 GE/Tag + 流图 + 技能/子弹 `.playable`/`.asset` + `skill_data`/`bullet_data` + 分组注册 + `.meta`）；GAS 资产优先走 `tz-unity` MCP（`gas_tag_batch_create` / `gas_ga_create` / `gas_ge_create` / `gas_spell_editor_sync`），Timeline 可精准改 `.playable` 后**走项目官方 TimeAction 导出生成 `.asset`**（严禁粗暴正则批改或手改导出 `.asset`）；**技能名必须表（`ResSpellNew` `#` 列）—技能编辑器（`skill_data.skillName`）—行为树黑板（`技能GA#<技能名>`）三端一致**；功法拆 1–3 级保留原 ID 作 1 级并脱离共用 `70xxx`，不动 `70xxx` 与 NPC 镜像 |
+| **改 / 建行为树** | 优先走 `tz-unity` `bt_*` MCP，或走导出 JSON → `Assets/` 外修改 → `bt_json_tool.py verify` → 备份 `.asset/.meta/.json` → 写 `Temp/bt_import_once.txt`（C0 `SaveSerializedJsonData`）；**交付前必跑 `bt_layout.py --fix-clone-name` 按真实节点尺寸做防重叠紧凑排版（严守子节点 X 序不变、`overlaps == 0`、清理回滚残留 `m_Name` `(Clone)`），并核对黑板 `技能GA#` 与表/技能编辑器三端同名** |
 | **改 Timeline / TimeAction** | 只读查询走 `tz-unity` `timeline_query` / `phalanx_*`；暂无写工具时可精准改 `.playable`（严禁粗暴正则批改与手改导出 `.asset`），改后必跑 `refresh_unity` + `read_console` 验零报错，再**走项目官方 TimeAction 导出管线生成成对 `.asset`**（两侧同步入 CL） |
 | **让 Buff 播动画** | `GameplayCueTimeActionDurational` + TimeAction（`buff_<tid>`，`.playable` + `.asset` 成对）；禁用 `OneShot`（不管停） |
 | **做「周围有某状态才能放」** | 走程序正式门闩：`ProximityTargetGateConfig` + `ProximityGatedSpellAbilityAsset`，不要自写每帧扫描 |
@@ -67,7 +67,7 @@
 - **战斗制作与交付 SOP**（行为树、技能拆分/新建、GE/Buff、Timeline、Excel 手术、交付检查）：
   - `~/.gemini/config/plugins/projectxyy-combat/skills/projectxyy-combat-sop/SKILL.md`
   - 完整原始手册与脚本源码参考：`~/.gemini/config/plugins/projectxyy-combat/skills/projectxyy-combat-sop/references/combat_agent_handoff.md`
-  - 现成工具脚本（直接复用，不要重写）：`~/.gemini/config/plugins/projectxyy-combat/scripts/`（含 `sync_sop.mjs`、`start_unity_mcp.sh`、`check_timeaction_pairs.py`、`bt_json_tool.py`、`bt_outline.py`、`add_buff_rows_v3.py`）
+  - 现成工具脚本（直接复用，不要重写）：`~/.gemini/config/plugins/projectxyy-combat/scripts/`（含 `sync_sop.mjs`、`start_unity_mcp.sh`、`check_timeaction_pairs.py`、`bt_layout.py`、`bt_json_tool.py`、`bt_outline.py`、`add_buff_rows_v3.py`）
 - **人文台词、起名工作与修真叙事文风 SOP**（所有台词、起名、物品短注、书信/玉简/手札/剧本/去 AI 修订必读）：
   - `~/.gemini/config/plugins/projectxyy-combat/skills/chi-wentao-narrative-style/SKILL.md`（及同目录 `references/cultivation-design.md`、`core-style.md`、`forms.md`、`examples.md`、`fanren-method.md`、`revision-and-ai.md`）
   - **【凡尘劫·叙事知识库】（访客只读免鉴权，仅限浏览/检索/下载，禁止上传/编辑/删除）**：

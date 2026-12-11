@@ -69,6 +69,7 @@ description: >-
   ```
   - 该脚本**不接受 `--unity` 标志**（直接无参跑默认 Mac 路径，或用第 1 个位置参数传 Unity 根路径）；
   - 全库存在历史遗留异常（老孤儿与表演 `.playable`），验收时须按本次涉及的技能 ID 过滤确认 **0 异常**。
+- **技能命名三端一致（表 — 技能编辑器 — 行为树黑板，强制）**：同一 `SpellTid` 的技能名称必须在 **Excel 技能主表（`ResSpellNew` `#` 列）**、**技能编辑器（`skill_data_<tid>.asset` 的 `skillName`）**、**行为树共享/本地黑板变量名（`技能GA#<技能名>`）** 三处严格一致，以策划表 `#` 列（及 `gas_spell_editor_sync` 同步后的 `skillName`）为单一真相源。严禁在黑板里沿用旧名（如拿 `技能GA#血枪` 指代 `雷狱`）、私加自定义前缀（如 `法宝_` / `二阶段填充_`）或重复建指向同一 GA 的变量；黑板变量改名时必须同步更新 `m_Keys`、`RefIds._name` 与所有引用该 `_targetVariableID` 的行为树节点 `_name` 字段。
 - **过滤 Unity 顺带重序列化的无关 `.playable`**：Unity 刷新时可能顺带改写其他历史 `.playable` 的新增默认字段（如 `UseViewRootForSnap`、`MoveIgnoreClipDuration`），交付前用 `p4 status` 按本次任务 ID 核对，避免把无关历史 `.playable` 混进 CL。
 
 ---
@@ -90,6 +91,16 @@ description: >-
    - `localBlackboard` 会整体覆盖资产本地黑板，不可传空 `{}` 覆盖；
    - 必须保留 `ShardBlackboardName`；
    - 若工作区缺少 `Assets/Editor/BtJsonImportWatch.cs`，源码见 [combat_agent_handoff.md §8.1](./references/combat_agent_handoff.md)。
+3. **行为树排版规范与防重叠方法（强制）**：
+   - **为什么不能用固定偏移**：NodeCanvas 中节点宽高（`node.rect.size`）仅在 `OnGUI` 绘制时临时计算、不序列化进 `.asset`（`Editor.Node.cs`），且默认图标模式下节点框内**不渲染 `_name` 标题**，只渲染图标 + 任务 `info` 摘要（实测尺寸：Composite `~100×48`、Decorator `~100×68`、标准 Action `~120–220×64–96`、宽 Condition/SubTree `~260–280×68–80` + 底部 `_comment` 注释框高度）。`bt_patch` 默认增量插入常把多个节点堆叠在同一坐标，交付前必须重排。
+   - **标准算法与约束**：按各节点真实图标模式尺寸（或 `--uniform-max` 统一最大节点尺寸标准）配合**同层 Y 齐平 + Reingold-Tilford 多层轮廓紧凑算法**重排（默认 `H_GAP = 40px`、`V_GAP = 60px`、`20px` 网格吸附，根节点归中 `(0, 0)`、`_translation = {600, 100}`）；**必须严格保持每个父节点下子节点从左到右的 X 顺序与原 `_connections` 执行顺序完全一致（`x_inv == 0`）**，并经全局两两 AABB 碰撞断言零重叠（`overlaps == 0`）。
+   - **直接复用现成脚本（禁止裸手算坐标）**：
+     ```bash
+     python3 ~/.gemini/config/plugins/projectxyy-combat/scripts/bt_layout.py --dry-run <bt.asset 或目录>
+     python3 ~/.gemini/config/plugins/projectxyy-combat/scripts/bt_layout.py --fix-clone-name <bt.asset 或目录>
+     ```
+   - **清理 `m_Name` 叠加 `(Clone)` 残留**：`tz-unity` `bt_patch` / `bt_rollback_edit` 内部用 `Object.Instantiate` 做回滚快照并在失败回滚时 `EditorUtility.CopySerialized` 覆写原资产，会往 `.asset` 第 13 行 `m_Name` 叠加 `(Clone)` 后缀；交付前用上述 `--fix-clone-name` 一并恢复为文件名，随后 `refresh_unity` + `read_console` 验零报错。
+4. **黑板技能名三端一致（强制）**：行为树共享/本地黑板上所有 `技能GA#` 变量名必须与 Excel `ResSpellNew` `#` 列及 `skill_data_<tid>.asset` 的 `skillName` 严格一致（格式 `技能GA#<技能名>`），不得残留重复指向同一 GA 的冗余变量。
 
 ---
 
@@ -144,6 +155,7 @@ description: >-
 2. **交付自检**：
    - 所有 `edit` 状态文件经 `p4 fstat` 验证 `haveRev == headRev`，且 `p4 resolve -n` 为空；
    - `check_timeaction_pairs.py` 过滤确认本次涉及 ID 0 孤儿、0 未导出且 `_name == 文件名`；
+   - 涉及行为树时已跑 `bt_layout.py` 完成防重叠紧凑排版（`overlaps == 0`、`x_inv == 0`、`m_Name` 无 `(Clone)`），且技能名在 Excel `ResSpellNew`、`skill_data_<tid>.asset`、行为树黑板 `技能GA#<技能名>` 三端 100% 一致；
    - 新增/改动文件（含 `skill_data`/`bullet_data`/分组索引与全部 `.meta`）全部在自己的新 pending CL 内，无 `.bytes` 混入，相关目录 `p4 status` 无遗漏、无无关重序列化 `.playable` 混入（含 `@`/`#`/`%`/`*` 的 P4 路径注意转义为 `%40` 等）；
    - `tz-unity` 在线时已执行 `refresh_unity` → `editor_state` 就绪 → `read_console` 确认 0 新增报错；
    - 未留临时 `.cs` 修改，未执行 `p4 submit` 或 `xyy-submit submit`；
