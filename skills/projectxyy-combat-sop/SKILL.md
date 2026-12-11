@@ -138,10 +138,13 @@ description: >-
 ### 5.1 改表基本规范
 - **改前必先拉新（强制）**：修改任何 Excel 大/小表前，先跑 `p4 -C utf8 fstat` 核对 `haveRev == headRev`；只要落后于 `#head`，必须先 `p4 sync` 再 `p4 edit`，禁止在过期版本上改表。
 - **大表 + 小表整组 checkout 到同一 CL**；批量改表脚本务必写成**可重复执行的幂等脚本**并保留在会话 `scratch/` 目录，便于遇并发提交时 10 秒安全重放。
-- **禁用 `openpyxl` 保存**（会损坏 `externalLinks`、`calcChain`、`printerSettings`），必须用 zip/XML 手术（参考 `scripts/add_buff_rows_v3.py`）。
+- **禁用 `openpyxl` 保存，且严禁 `ElementTree.tostring` 整文件重序列化原生 Excel XML**：
+  - `openpyxl` 保存会损坏 `externalLinks`、`calcChain`、`printerSettings`；
+  - Python `xml.etree.ElementTree.tostring()` 整文件重写 `sheet*.xml` 时，会静默丢弃树中未直接引用的命名空间声明（如 `xmlns:x14ac`、`xmlns:xr2`、`xmlns:xr3`），却保留 `mc:Ignorable="x14ac xr2 xr3"`，导致 Excel 直接判定文件损坏（2026-12-11 CL `246110` 实战踩坑）。
+  - 正确做法：在完好原生 `.xlsx` 基底上做**纯字符串级幂等 zip/XML 手术**（参考 `scripts/add_buff_rows_v3.py`），原封不动保留原始 XML 声明、`xmlns:*` 声明与既有行字节，仅做 `<dimension>` / 行追加 / `sharedStrings` 更新。
 - **克隆行公式降级**：带 `<f>` 的单元格（尤其是共享公式 `<f t="shared" ... si="0">`）必须降级为静态值写回，禁止出现重复 `si`。
 - **`sharedStrings` `count` 重算**：必须等于全工作簿所有 `xl/worksheets/sheetN.xml` 中 `<c ... t="s">` 引用总数，不可只加新增条数。
-- **先关 Excel 再操作文件**（检查 `~$*.xlsx` 锁文件），改完确认无 `<f>` 公式与修复提示。
+- **先关 Excel 再操作文件**（检查 `~$*.xlsx` 锁文件），改完后必须跑下述 **5.4 改表 / 导表 OOXML 硬自检**。
 
 ### 5.2 Mac 原生导表与 `XYY_Mac_Helper` v2.14.1 工具链
 - **人工入口**：`XYY_Mac_Helper` v2.14.1 单窗工作台（`⌘1` 总览/Watchdog v5、`⌘2` 导表工具、`⌘3` 提交工具 SubmitTool + 关联 TAPD、`⌘4` TAPD 看板与置顶浮窗、`⌘5` Mac 适配 6 模块分组）。
@@ -165,6 +168,24 @@ description: >-
 5. 重新运行幂等改表脚本 → 重新运行 `xyy-export run-pipeline` 生成小表并跑 `BinTools`。
 6. 复核：导出小表同时包含他人新增行与本次全部行、`formulas_written == 0`、`p4 resolve -n` 为空、CL 中 0 `.bytes`。
 
+### 5.4 改表 / 导表 OOXML 硬自检（强制，交付前必跑）
+凡修改或导出任何 `.xlsx`（大表或小表），在 `BinTools` 跑通前后**必须**执行统一 OOXML 自检脚本，**返回码必须为 `0`（0 ERROR）**：
+```bash
+python3 ~/.gemini/config/plugins/projectxyy-combat/scripts/check_excel_ooxml.py --cl <CL> --workspace /Volumes/UnityMac/WorkSpace_Ryan_Mac
+# 或直接指定单个/多个文件（--strict 会连同 ET 声明/openpyxl 警告一并拦截）
+python3 ~/.gemini/config/plugins/projectxyy-combat/scripts/check_excel_ooxml.py --strict <大表.xlsx> <小表.xlsx>
+```
+脚本强制校验 9 项红线（缺一不可）：
+1. **ZIP & XML 完整**：`testzip() is None` 且所有 `.xml`/`.rels` 可正常解析；
+2. **`[Content_Types].xml` 正确**：拦截 `/xl/sharedStrings.xml` 漏写 `spreadsheetml.` 等致命 ContentType 拼写错（会导致 `openpyxl` `IndexError` 与 Excel 异常）；
+3. **`mc:Ignorable` 命名空间闭包**：`mc:Ignorable` 列出的每个前缀（`x14ac`/`xr2`/`xr3` 等）必须在同文件声明对应 `xmlns:<prefix>=`；
+4. **无 `ElementTree` 命名空间/声明污染**：零 `xmlns:ns0=` 自动前缀，告警 `<?xml version='1.0'` 非标准单引号声明；
+5. **`sharedStrings` 一致性**：`uniqueCount == 实际 <si> 数`、`count == 全工作簿所有 sheet <c t="s"> 引用总数`、零索引越界；
+6. **行列序严格递增**：行号递增、单元格行号与所在 `<row r>` 匹配、同行内列号递增；
+7. **共享公式无冲突**：同 sheet 不出现重复 `t="shared" ref=... si="N"`；
+8. **小表零公式**：`excel/` 路径下导出的小表必须 `0` 条 `<f>` 公式；
+9. **`openpyxl` 可读性**：`openpyxl.load_workbook(..., data_only=False)` 零异常加载（`--strict` 同时要求零 `UserWarning`）。
+
 ---
 
 ## 6. 交付前检查清单与只读审计
@@ -172,6 +193,7 @@ description: >-
 1. **只读代码链路审计**（逻辑/技能链路改动必做）：拉只读 subagent 核查从表/入口 → GA → 流图 → Timeline/TimeAction → 数值/Buff 的源码，输出「文件:行号」证据。
 2. **交付自检**：
    - 所有 `edit` 状态文件经 `p4 fstat` 验证 `haveRev == headRev`，且 `p4 resolve -n` 为空；
+   - **所有涉及改动/导出的 Excel 大表与小表**：已通过 `check_excel_ooxml.py --cl <CL>`（0 ERROR）与 `BinTools`（`check_errors == []`）双自检，大/小表数据一致、小表 0 公式、无 `data.bytes` 混入 CL；
    - `check_timeaction_pairs.py` 过滤确认本次涉及 ID 0 孤儿、0 未导出且 `_name == 文件名`；
    - **所有产出的行为树**交付前必须同时满足「排版 + comments 两者缺一不可」：① 防重叠紧凑排版（`H_GAP=40`、`V_GAP=60`、跨模块 `MODULE_GAP>=100`、框顶 `V_GAP>=100`、`20px` 网格、`overlaps == 0`、`x_inv == 0`、`m_Name` 无 `(Clone)`）；② 逻辑模块 `_canvasGroups` 注释框（`autoGroup: 1`、`ExpandBy(30,65,30,30)`、框体互不重叠且不误框外部节点）；③ 技能名在 Excel `ResSpellNew`、`skill_data_<tid>.asset`、行为树黑板 `技能GA#<技能名>` 三端 100% 一致；
    - 新增/改动文件（含 `skill_data`/`bullet_data`/分组索引与全部 `.meta`）全部在自己的新 pending CL 内，无 `.bytes` 混入，相关目录 `p4 status` 无遗漏、无无关重序列化 `.playable` 混入（含 `@`/`#`/`%`/`*` 的 P4 路径注意转义为 `%40` 等）；

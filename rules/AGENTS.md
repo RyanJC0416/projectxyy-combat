@@ -38,7 +38,7 @@
 | **做「周围有某状态才能放」** | 走程序正式门闩：`ProximityTargetGateConfig` + `ProximityGatedSpellAbilityAsset`，不要自写每帧扫描 |
 | **改 GE / Buff** | 走 `tz-unity` `gas_ge_create` / `gas_ge_query` 或 Unity Inspector 原生序列化（**严禁手改 GE YAML**；`Duration` 单位为秒，Excel `buff_duration` 为毫秒，两处同步改）；禁操作需 `Restriction.Input.DisableMove` + `BlockAbilityTags: [Asset.Spell]` |
 | **改 Tag** | 优先调 `tz-unity` `gas_tag_batch_create`（`Names` 传 JSON 数组）同步三件套：`GameplayTagsAsset.asset` + `TagLib.gen.cs` + `GameplayTagsManager.gen.cs`（极易与人冲突，改前 `p4 opened`） |
-| **改 Excel 表** | 改前 `p4 fstat` 校验 `haveRev == headRev`（过期标黄禁 `-ay`，走 `resolve -at` + 重放）；大表（`original_excel/`）+ 小表（`excel/`）同 CL；**禁用 `openpyxl` 保存**，用幂等 zip/XML 手术（降级 `<f>`、重算全表 `sharedStrings count`）；**不收 `data.bytes` 进 CL** |
+| **改 Excel 表** | 改前 `p4 fstat` 校验 `haveRev == headRev`（过期标黄禁 `-ay`，走 `resolve -at` + 重放）；大表（`original_excel/`）+ 小表（`excel/`）同 CL；**禁用 `openpyxl` 保存，且严禁 `ElementTree.tostring` 整文件重序列化原生大表 XML**（会丢弃未引用命名空间 `xmlns:x14ac`/`xr2`/`xr3` 导致 `mc:Ignorable` 损坏报废），须用纯字符串级幂等 zip/XML 手术（降级 `<f>`、重算全表 `sharedStrings count`）；**改表与导表后必跑 `check_excel_ooxml.py --cl <CL>` + `BinTools` 双硬自检**；**不收 `data.bytes` 进 CL** |
 | **P4 落盘** | 改前 `p4 fstat` 校验最新；中文路径用 `p4 -C utf8 -x args.txt <cmd>`，含 `@/#/%/*` 路径须转义（`@→%40`）；`p4 change -i` 带真 Tab 且保留 `Files:` 段；`p4 status` 限目录并过滤 Unity 顺带重序列化的无关 `.playable` |
 | **人文台词 / 叙事文本** | **必读 `chi-wentao-narrative-style` + 先查凡尘劫知识库**（`http://192.168.20.246:8080` 只读 API：`GET /api/tree`、`/api/search?q=`、`/api/file?path=`、`/api/download?path=`）；对白单句 14～22 字（≤40 字）、贴合修真处境与人物声音、动作在前情绪在后，硬禁禁用句式与热血宣言 |
 | **所有人文起名工作** | **必读 `chi-wentao-narrative-style` + 先查凡尘劫知识库既有谱系**（技能/招式/功法/Buff/法宝/丹药/器物/人物/怪物/地点/宗门/叙事合集命名）；从修真机理与材质形制出发防重名防串味，严禁武侠换皮与“宿命/永恒/苍穹/深邃”等 AI 空词；短注用古白话短句 |
@@ -67,7 +67,7 @@
 - **战斗制作与交付 SOP**（行为树、技能拆分/新建、GE/Buff、Timeline、Excel 手术、交付检查）：
   - `~/.gemini/config/plugins/projectxyy-combat/skills/projectxyy-combat-sop/SKILL.md`
   - 完整原始手册与脚本源码参考：`~/.gemini/config/plugins/projectxyy-combat/skills/projectxyy-combat-sop/references/combat_agent_handoff.md`
-  - 现成工具脚本（直接复用，不要重写）：`~/.gemini/config/plugins/projectxyy-combat/scripts/`（含 `sync_sop.mjs`、`start_unity_mcp.sh`、`check_timeaction_pairs.py`、`bt_layout.py`、`bt_json_tool.py`、`bt_outline.py`、`add_buff_rows_v3.py`）
+  - 现成工具脚本（直接复用，不要重写）：`~/.gemini/config/plugins/projectxyy-combat/scripts/`（含 `sync_sop.mjs`、`start_unity_mcp.sh`、`check_timeaction_pairs.py`、`check_excel_ooxml.py`、`bt_layout.py`、`bt_json_tool.py`、`bt_outline.py`、`add_buff_rows_v3.py`）
 - **人文台词、起名工作与修真叙事文风 SOP**（所有台词、起名、物品短注、书信/玉简/手札/剧本/去 AI 修订必读）：
   - `~/.gemini/config/plugins/projectxyy-combat/skills/chi-wentao-narrative-style/SKILL.md`（及同目录 `references/cultivation-design.md`、`core-style.md`、`forms.md`、`examples.md`、`fanren-method.md`、`revision-and-ai.md`）
   - **【凡尘劫·叙事知识库】（访客只读免鉴权，仅限浏览/检索/下载，禁止上传/编辑/删除）**：
