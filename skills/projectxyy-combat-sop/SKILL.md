@@ -91,7 +91,7 @@ description: >-
    - `localBlackboard` 会整体覆盖资产本地黑板，不可传空 `{}` 覆盖；
    - 必须保留 `ShardBlackboardName`；
    - 若工作区缺少 `Assets/Editor/BtJsonImportWatch.cs`，源码见 [combat_agent_handoff.md §8.1](./references/combat_agent_handoff.md)。
-3. **行为树排版与模块注释框规范（强制：所有行为树新建或改动均须执行）**：
+3. **行为树排版与模块注释框硬门禁（强制：只要是产出的行为树，排版 + comments 两者缺一不可，少做任一项均视为未完成交付）**：
    - **为什么不能用固定偏移**：NodeCanvas 中节点宽高（`node.rect.size`）仅在 `OnGUI` 绘制时临时计算、不序列化进 `.asset`（`Editor.Node.cs`），且默认图标模式下节点框内**不渲染 `_name` 标题**，只渲染图标 + 任务 `info` 摘要（实测尺寸：Composite `~100×48`、Decorator `~100×68`、标准 Action `~120–220×64–96`、宽 Condition/SubTree `~260–280×68–80` + 底部 `_comment` 注释框高度）。`bt_patch` 默认增量插入常把多个节点堆叠在同一坐标，交付前必须重排。
    - **标准排版算法与约束**：按各节点真实图标模式尺寸（或 `--uniform-max` 统一最大节点尺寸标准）配合**同层 Y 齐平 + Reingold-Tilford 多层轮廓紧凑算法**重排（默认 `H_GAP = 40px`、`V_GAP = 60px`、`20px` 网格吸附，根节点归中 `(0, 0)`、`_translation = {600, 100}`）；**必须严格保持每个父节点下子节点从左到右的 X 顺序与原 `_connections` 执行顺序完全一致（`x_inv == 0`）**，并经全局两两 AABB 碰撞断言零重叠（`overlaps == 0`）。
    - **直接复用现成脚本（禁止裸手算坐标）**：
@@ -173,7 +173,7 @@ description: >-
 2. **交付自检**：
    - 所有 `edit` 状态文件经 `p4 fstat` 验证 `haveRev == headRev`，且 `p4 resolve -n` 为空；
    - `check_timeaction_pairs.py` 过滤确认本次涉及 ID 0 孤儿、0 未导出且 `_name == 文件名`；
-   - **所有行为树**交付前必过两项检查：① 已跑 `bt_layout.py --fix-clone-name` 完成防重叠紧凑排版（`overlaps == 0`、`x_inv == 0`、`m_Name` 无 `(Clone)`）；② 已按逻辑模块补全 `_canvasGroups` 注释框（`autoGroup: 1`、框体互不重叠、不误框外部节点）；且技能名在 Excel `ResSpellNew`、`skill_data_<tid>.asset`、行为树黑板 `技能GA#<技能名>` 三端 100% 一致；
+   - **所有产出的行为树**交付前必须同时满足「排版 + comments 两者缺一不可」：① 防重叠紧凑排版（`H_GAP=40`、`V_GAP=60`、跨模块 `MODULE_GAP>=100`、框顶 `V_GAP>=100`、`20px` 网格、`overlaps == 0`、`x_inv == 0`、`m_Name` 无 `(Clone)`）；② 逻辑模块 `_canvasGroups` 注释框（`autoGroup: 1`、`ExpandBy(30,65,30,30)`、框体互不重叠且不误框外部节点）；③ 技能名在 Excel `ResSpellNew`、`skill_data_<tid>.asset`、行为树黑板 `技能GA#<技能名>` 三端 100% 一致；
    - 新增/改动文件（含 `skill_data`/`bullet_data`/分组索引与全部 `.meta`）全部在自己的新 pending CL 内，无 `.bytes` 混入，相关目录 `p4 status` 无遗漏、无无关重序列化 `.playable` 混入（含 `@`/`#`/`%`/`*` 的 P4 路径注意转义为 `%40` 等）；
    - `tz-unity` 在线时已执行 `refresh_unity` → `editor_state` 就绪 → `read_console` 确认 0 新增报错；
    - 未留临时 `.cs` 修改，未执行 `p4 submit` 或 `xyy-submit submit`；
