@@ -23,7 +23,10 @@
 7. **`p4 revert` 前必须先备份**：`p4 revert` 会连本地未入库改动一并抹掉，执行前先备份并逐字节比对。
 8. **修改 Timeline 必须 `.playable` 与导出的 `.asset` 成对同步落盘**：同名、`.asset` 内 `_name == 文件名`；单改 `.playable` 不重新导出 `.asset`，或只改 `.asset` 不改 `.playable` 均属违规，且须纳入同一 CL，交付前必跑 `check_timeaction_pairs.py`。
 9. **修改前必须先核查最新版本再拉新，过期二进制表只允许安全重放**：编辑任何 Perforce 受控文件（尤其是 Excel 大/小表、Tag 三件套、共享资产）前，必须先跑 `p4 fstat` 校验 `haveRev == headRev`（落后必先 `p4 sync` 再 `p4 edit`）；若提交前他人抢先提交导致二进制 `.xlsx` 进入 `unresolved`，**严禁 `p4 resolve -ay`**，必须先备份 → `p4 -C utf8 -x args.txt resolve -at` 拉取 `#head` → 确认无 ID 冲突 → 重跑幂等改表脚本与导表。
-10. **所有人文类台词、起名与叙事文本强制遵循「凡尘劫·叙事知识库 + 叙述主创文风」双轨规范**：凡涉及任何台词工作（战斗台词、战斗叙事合集、BOSS/怪物/NPC 对白、画外音、林飞 OS）、**起名工作**（技能、招式、功法、Buff、法宝/丹药/器物、人物/怪物、地点/宗门/合集等一切命名）、物品/技能短注、书信/玉简/手札/日记/剧本及文本修订，**必须先加载 `chi-wentao-narrative-style` 技能并先检索【凡尘劫·叙事知识库】（`http://192.168.20.246:8080` 只读访客 API）**核对世界观与既有命名谱系；严格从修真世界底层逻辑思考（禁止武侠/普通古代逻辑套修真词，禁止 AI 翻案腔、热血宣言与空洞玄幻大词；知识库不可达时须如实声明待核验）。
+10. **所有人文类台词、起名与叙事文本强制遵循「凡尘劫叙事文本规范（项目铁则第 13 条）+ 知识库只读检索」双轨规范**：凡涉及任何台词（战斗台词、战斗叙事合集、BOSS/怪物/NPC 对白、画外音、林飞 OS）、**起名工作**（技能、招式、功法、Buff、法宝/丹药/器物、人物/怪物、地点/宗门/合集等一切命名）、物品/技能短注、书信/玉简/手札/日记/刻文、任务名与追踪文案、诗歌/小说场景/CG 剧本与分镜、人物小传与实体卡叙述段及文本修订（不论是否提风格）：
+    - **先核版本再加载三套联动文风 skill**：本机全局 `~/.gemini/config/skills/` 已同步至知识库最新版的，必须先加载 `chi-wentao-narrative-style`（按需联动 `fanren-style` 与 `lieflat-less-ai-tone`），长会话动笔前用 `--check` 复核版本；若 skill 未出现在可用列表（刚装/刚更新需新开会话）、加载失败或版本不符，**直接读取知识库规范文档**（`00_总览/叙事文本规范/凡尘劫叙事文本规范.md`，长篇/场景/CG 构思读 `附录A_凡人流构思校准.md`，超约 50 字交稿前读 `附录B_去AI味白名单.md`）；**读不到规范（断连/404）须如实告知并停止，绝不凭印象生成**；
+    - **冲突裁决顺序（6 级）**：本次明确指令 > `02_设定文档/Soul.md` 铁则与已确认设定 > 上游剧本或指定原文 > 规范正文（`chi-wentao-narrative-style`）> 附录 A（`fanren-style`，只管构思层）> 附录 B（`lieflat-less-ai-tone`，只管语言层）；解释性文本（排查/说明/问答）不在此列，走 `06_工具知识/_写作规范.md`；
+    - **先查知识库再交终稿**：动笔前先检索【凡尘劫·叙事知识库】（`http://192.168.20.246:8080` 只读访客 API）核对世界观与既有命名谱系；严格从修真世界底层逻辑思考（禁止武侠/普通古代逻辑套修真词，禁止 AI 翻案腔、热血宣言与空洞玄幻大词）；交稿前按规范自动完成去 AI 味自检，**只交终稿、不附检查报告**（问起再说明；仅正文后按需附 `【新增设定待确认】` / `【待主创裁决】`）。
 
 ---
 
@@ -40,8 +43,8 @@
 | **改 Tag** | 优先调 `tz-unity` `gas_tag_batch_create`（`Names` 传 JSON 数组）同步三件套：`GameplayTagsAsset.asset` + `TagLib.gen.cs` + `GameplayTagsManager.gen.cs`（极易与人冲突，改前 `p4 opened`） |
 | **改 Excel 表** | 改前 `p4 fstat` 校验 `haveRev == headRev`（过期标黄禁 `-ay`，走 `resolve -at` + 重放）；大表（`original_excel/`）+ 小表（`excel/`）同 CL；**禁用 `openpyxl` 保存，且严禁 `ElementTree.tostring` 整文件重序列化原生大表 XML**（会丢弃未引用命名空间 `xmlns:x14ac`/`xr2`/`xr3` 导致 `mc:Ignorable` 损坏报废），须用纯字符串级幂等 zip/XML 手术（降级 `<f>`、重算全表 `sharedStrings count`）；**改表与导表后必跑 `check_excel_ooxml.py --cl <CL>` + `BinTools` 双硬自检**；**不收 `data.bytes` 进 CL** |
 | **P4 落盘** | 改前 `p4 fstat` 校验最新；中文路径用 `p4 -C utf8 -x args.txt <cmd>`，含 `@/#/%/*` 路径须转义（`@→%40`）；`p4 change -i` 带真 Tab 且保留 `Files:` 段；`p4 status` 限目录并过滤 Unity 顺带重序列化的无关 `.playable` |
-| **人文台词 / 叙事文本** | **必读 `chi-wentao-narrative-style` + 先查凡尘劫知识库**（`http://192.168.20.246:8080` 只读 API：`GET /api/tree`、`/api/search?q=`、`/api/file?path=`、`/api/download?path=`）；对白单句 14～22 字（≤40 字）、贴合修真处境与人物声音、动作在前情绪在后，硬禁禁用句式与热血宣言 |
-| **所有人文起名工作** | **必读 `chi-wentao-narrative-style` + 先查凡尘劫知识库既有谱系**（技能/招式/功法/Buff/法宝/丹药/器物/人物/怪物/地点/宗门/叙事合集命名）；从修真机理与材质形制出发防重名防串味，严禁武侠换皮与“宿命/永恒/苍穹/深邃”等 AI 空词；短注用古白话短句 |
+| **人文台词 / 叙事文本** | **遵循项目铁则第 13 条**：优先加载最新 `chi-wentao-narrative-style`（联动 `fanren-style` + `lieflat-less-ai-tone`，长会话写前 `--check`；未加载/版本不符时直读知识库规范正文与附录 A/B，读不到即停）；先查知识库 `Soul.md` 与 `01_实体库/`；对白单句 14～22 字（≤40 字）、动作在前情绪在后，交稿前自动自检只交终稿（超 50 字跑 `check_draft.py`）；解释性文本走 `06_工具知识/_写作规范.md` |
+| **所有人文起名工作** | **先查知识库既有谱系与策划表防重名防串味**（技能/招式/功法/Buff/法宝/丹药/器物/人物/怪物/地点/宗门/合集命名）；加载最新 `chi-wentao-narrative-style`（战斗起名细则见 `projectxyy-combat-sop` §7.3）；从修真机理与材质形制出发，严禁武侠换皮与 AI 空词；短注用古白话短句 |
 
 ---
 
@@ -68,18 +71,26 @@
   - `~/.gemini/config/plugins/projectxyy-combat/skills/projectxyy-combat-sop/SKILL.md`
   - 完整原始手册与脚本源码参考：`~/.gemini/config/plugins/projectxyy-combat/skills/projectxyy-combat-sop/references/combat_agent_handoff.md`
   - 现成工具脚本（直接复用，不要重写）：`~/.gemini/config/plugins/projectxyy-combat/scripts/`（含 `sync_sop.mjs`、`start_unity_mcp.sh`、`check_timeaction_pairs.py`、`check_excel_ooxml.py`、`bt_layout.py`、`bt_json_tool.py`、`bt_outline.py`、`add_buff_rows_v3.py`）
-- **人文台词、起名工作与修真叙事文风 SOP**（所有台词、起名、物品短注、书信/玉简/手札/剧本/去 AI 修订必读）：
-  - `~/.gemini/config/plugins/projectxyy-combat/skills/chi-wentao-narrative-style/SKILL.md`（及同目录 `references/cultivation-design.md`、`core-style.md`、`forms.md`、`examples.md`、`fanren-method.md`、`revision-and-ai.md`）
+- **人文台词、起名工作与修真叙事文风 SOP（铁则第 13 条）**：
+  - **三套官方文风 skill（由知识库 `manifest.json` 校验 SHA256 自动同步至全局 `~/.gemini/config/skills/`，严禁手改文件）**：
+    - `chi-wentao-narrative-style`（主体母本，含 A/B 两轴蒸馏、知情账本、评分审校与 `scripts/check_draft.py`）
+    - `fanren-style`（子模块：长篇/完整场景/CG 构思层校准）
+    - `lieflat-less-ai-tone`（子模块：超 50 字文本语言层去 AI 白名单与检测脚本）
+  - **战斗台词与起名专属细则 + 知识库 `curl/jq` 实战命令**：见 `~/.gemini/config/plugins/projectxyy-combat/skills/projectxyy-combat-sop/SKILL.md` §7；
   - **【凡尘劫·叙事知识库】（访客只读免鉴权，仅限浏览/检索/下载，禁止上传/编辑/删除）**：
     - `base`：`http://192.168.20.246:8080`（`curl` 必加 `--noproxy '*'`；macOS 若报 1ms `No route to host`，需在「系统设置 → 隐私与安全性 → 本地网络」开启 Antigravity）
     - 目录树：`GET {base}/api/tree`（用 `jq` 过滤）｜ 读文档：`GET {base}/api/file?path={相对路径}`（取 `jq -r '.content'`）｜ 全文搜索：`GET {base}/api/search?q={关键词}` ｜ 下载原文：`GET {base}/api/download?path={相对路径}`
+    - 在线规范与版本清单（skill 未就绪/版本不符时必读）：`00_总览/叙事文本规范/manifest.json`、`凡尘劫叙事文本规范.md`、`附录A_凡人流构思校准.md`、`附录B_去AI味白名单.md`；解释性文档规范：`06_工具知识/_写作规范.md`；
     - 检索优先级：先守 `02_设定文档/Soul.md` 铁则，查设定/命名/人设优先读单一真相源 `01_实体库/`（`人物/`、`名词/`、`势力/`、`脉络/`），再读 `02_设定文档/`。
-- **插件 GitHub 持续迭代与同步**：本插件托管于 `https://github.com/RyanJC0416/projectxyy-combat`，已内置 `SessionStart` 后台静默拉取（30 分钟节流 + 本地有未提交改动时不覆盖）；如需立即同步，运行 `node ~/.gemini/config/plugins/projectxyy-combat/scripts/sync_sop.mjs --force`；迭代规则/SOP 后直接在该插件目录 `git commit && git push` 即可全端分发。
+- **插件 GitHub 与知识库双路自动同步**：本插件托管于 `https://github.com/RyanJC0416/projectxyy-combat`，内置 `SessionStart` 后台静默同步（30 分钟节流）：① 拉取最新 GitHub SOP（本地 Git 有未提交改动时跳过）；② 内网直连知识库将上述 3 套文风 skill 校验 SHA256 同步至全局 `~/.gemini/config/skills/`（及已存在的 `~/.codebuddy/skills/`、`~/.workbuddy/skills/`，绝不污染插件 Git 仓库）。手动立即同步：`node ~/.gemini/config/plugins/projectxyy-combat/scripts/sync_sop.mjs --force`；长会话动笔前复核文风版本：`node ~/.gemini/config/plugins/projectxyy-combat/scripts/sync_sop.mjs --check-kb`。迭代规则/SOP 后直接在该插件目录 `git commit && git push` 即可全端分发。
 
 ---
 
-## 五、汇报呈现规范（HTML 优先）
+## 五、汇报呈现规范（全彩 HTML 优先 · 强制兼容 Chrome 独立使用）
 
-- 凡涉及**多模块排查结果、对比表格、排障分析或交付验收清单**，不要在聊天正文堆砌宽 Markdown 表格；按内置 `generative_ui` 技能创建自包含、响应式的 **独立 HTML Artifact 汇报**（`UserFacing: true`，使用 Antigravity 语义主题 CSS 变量，禁止横向溢出与硬编码浅/深色背景），统一在 Antigravity 右侧预览窗口呈现，**不要使用 `<agent-embed>` 在左侧聊天栏内联展开**。
+- 凡涉及**多模块排查结果、对比表格、排障分析、竞品调研或交付验收清单**，不要在聊天正文堆砌宽 Markdown 表格；统一创建**全彩、自包含、响应式且兼容 Chrome 独立直开**的 **独立 HTML Artifact 汇报**（`UserFacing: true`），在 Antigravity 右侧预览窗口呈现，**不要使用 `<agent-embed>` 在左侧聊天栏内联展开**。
+- **Chrome 独立打开与全彩视觉硬性要求（严禁黑白素颜）**：
+  1. **零外链依赖、Chrome `file://` 双击即用**：所有布局、网格、表格、卡片与交互样式必须 **100% 内联在 `<style>` 与原生 `<script>` 中**，禁止依赖外部受限 CDN（如宿主内部 `gstatic` Tailwind）才能正常排版，确保在 Chrome 浏览器离线直开或发给同事查看时绝不掉样式、不出现横向溢出。
+  2. **自带完整彩色设计系统（严禁只用无 fallback 的宿主 CSS 变量）**：必须在 `:root`（默认清爽彩色浅色主题）与 `[data-theme="dark"]`（深色炫彩主题，右上角提供一键切换按钮）中显式定义**完整的十六进制/RGB 彩色调色板**——包含品牌主色（靛蓝/青蓝）、模块区分色（紫/蓝/绿/橙）、语义状态色（P0/错误珊瑚红、高风险/预警琥珀橙、正常/通过翡翠绿）及 `<canvas>`/SVG 图表实色，**严禁生成黑白灰单色页面**。
 - **例外**：当用户明确索要**可直接复制发给同事的技能/ID 清单**（如 Markdown 表格清单）时，输出精简的独立 **Markdown Artifact**（`UserFacing: true`），聊天正文仅给要点摘要与文件链接。
 - 聊天正文仅用简洁要点说明核心结论、附上汇报/清单文件链接并列出需要策划确认的事项。

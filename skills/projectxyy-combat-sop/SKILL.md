@@ -203,13 +203,97 @@ python3 ~/.gemini/config/plugins/projectxyy-combat/scripts/check_excel_ooxml.py 
 
 ---
 
-## 7. 人文台词、起名工作与《凡尘劫·叙事知识库》联动（强制）
+## 7. 人文台词、起名工作与《凡尘劫·叙事知识库》联动（强制 · 项目铁则第 13 条）
 
-凡战斗策划工作涉及**新建/修改技能名、招式名、功法名、Buff 名、法宝/丹药/器物名、怪物/NPC 名、技能/物品描述短注**，或涉及**战斗台词、战斗叙事合集、BOSS 阶段语音、画外音、对白与 OS**：
+凡战斗策划工作涉及**新建/修改技能名、招式名、功法名、Buff 名、法宝/丹药/器物名、怪物/NPC 名、技能/物品描述短注**，或涉及**战斗台词、战斗叙事合集、BOSS 阶段语音、画外音、对白、OS、书信/玉简/手札/日记/刻文、任务名与追踪文案、小说场景、CG 剧本与分镜、人物小传与实体卡叙述段**，不论用户是否提到文风，一律遵守本节规范。
 
-1. **必须先加载同插件叙事技能**：[`chi-wentao-narrative-style`](../chi-wentao-narrative-style/SKILL.md)，并按需读取其 `references/cultivation-design.md`、`references/core-style.md`、`references/forms.md`。
-2. **必须先检索【凡尘劫·叙事知识库】（只读访客 API，免鉴权）**：
-   - `base`：`http://192.168.20.246:8080`
-   - `GET {base}/api/tree`（目录树）｜`GET {base}/api/search?q={关键词}`（全文搜索）｜`GET {base}/api/file?path={相对路径}`（读文档）｜`GET {base}/api/download?path={相对路径}`（下载原文）
-   - 严禁调用上传/编辑/删除接口；若网络不可达须向策划声明尚未完成知识库设定校验。
-3. **核心红线**：从修真世界机理与既有宗门/地域谱系出发起名和写台词，严禁武侠/普通古代逻辑套修真词，严禁 AI 空洞玄幻大词（如“宿命/永恒/深邃/苍穹”）、热血宣言与翻案腔。
+### 7.1 三套联动文风 skill、在线规范与同步校验
+
+1. **三套官方文风 skill（统一由知识库 `manifest.json` 校验 SHA256 分发至全局 `~/.gemini/config/skills/`，严禁手动修改其文件以免 SHA256 失效）**：
+   - `chi-wentao-narrative-style`：主体母本（世界观、文体、行文、A/B 两轴蒸馏、三层知情账本、审校量表与 `scripts/check_draft.py`）；
+   - `fanren-style`：子模块，仅用于长篇小说、完整场景、CG 剧本的构思层校准（含 8 类场景样例）；
+   - `lieflat-less-ai-tone`：子模块，仅用于超过约 50 字文本的语言层白名单去 AI 清理。
+2. **加载与兜底纪律**：
+   - 本机全局目录已同步至知识库最新版且已在当前会话技能列表中时，**先加载 `chi-wentao-narrative-style`**，按其流程编排调用另外两个子模块，勿凭记忆套用；
+   - **长会话复核**：动笔前先跑版本检查，发现过期则立即同步：
+     ```bash
+     # 跨平台推荐（Node，免 Python 依赖，同步 ~/.gemini/config/skills + 已存在的 CodeBuddy/WorkBuddy）
+     node ~/.gemini/config/plugins/projectxyy-combat/scripts/sync_sop.mjs --check-kb
+     node ~/.gemini/config/plugins/projectxyy-combat/scripts/sync_sop.mjs --force
+     ```
+     知识库官方脚本（可直接指定 `--target ~/.gemini/config/skills`；默认同步 `~/.codebuddy/skills` 及已存在的 `~/.workbuddy/skills`；加 `--check` 仅核查）：
+     ```bash
+     # Python（macOS / Linux / Windows）
+     python3 -c "import urllib.request as u;exec(u.urlopen('http://192.168.20.246:8080/api/download?path=00_%E6%80%BB%E8%A7%88%2F%E5%8F%99%E4%BA%8B%E6%96%87%E6%9C%AC%E8%A7%84%E8%8C%83%2Ftools%2Finstall_skills.py').read().decode('utf-8'))" --base http://192.168.20.246:8080 --target ~/.gemini/config/skills
+     ```
+     ```powershell
+     # PowerShell（Windows 无 Python 兜底，检查模式先设 $env:FCJ_CHECK='1' 用完清空）
+     $env:FCJ_KB_BASE='http://192.168.20.246:8080'; $w=New-Object Net.WebClient; $w.Encoding=[Text.Encoding]::UTF8; iex ($w.DownloadString('http://192.168.20.246:8080/api/download?path=00_%E6%80%BB%E8%A7%88%2F%E5%8F%99%E4%BA%8B%E6%96%87%E6%9C%AC%E8%A7%84%E8%8C%83%2Ftools%2Finstall_skills.ps1').TrimStart([char]0xFEFF))
+     ```
+   - **安全与边界**：
+     - 目录内有未标记（无 `.fcj_manifest.json`）同名 skill 被跳过时，先询问用户是否覆盖，同意后再加 `--yes`；
+     - 运行被沙箱拦截时**严禁改用文件编辑工具逐个手写 skill**（换行变化会导致 SHA256 不匹配），直接将命令交由用户在终端执行；
+     - 新装或刚更新的 skill 需**新开会话**才会进入技能列表；本会话内、或 skill 加载失败/版本对不上时，**直接读取下方知识库规范文档**，不得沿用旧版 skill；
+     - **读不到规范文档（服务断连/404）时立即告知用户并停止，绝不凭印象生成**。
+3. **知识库在线规范文档（skill 不可用/未重载时的唯一准绳）**：
+   - 清单版本：`GET http://192.168.20.246:8080/api/file?path=00_%E6%80%BB%E8%A7%88%2F%E5%8F%99%E4%BA%8B%E6%96%87%E6%9C%AC%E8%A7%84%E8%8C%83%2Fmanifest.json`
+   - 规范正文（动笔前必读）：`GET http://192.168.20.246:8080/api/file?path=00_%E6%80%BB%E8%A7%88%2F%E5%8F%99%E4%BA%8B%E6%96%87%E6%9C%AC%E8%A7%84%E8%8C%83%2F%E5%87%A1%E5%B0%98%E5%8A%AB%E5%8F%99%E4%BA%8B%E6%96%87%E6%9C%AC%E8%A7%84%E8%8C%83.md`
+   - 附录 A（长篇小说/完整场景/CG 剧本构思时读）：`GET http://192.168.20.246:8080/api/file?path=00_%E6%80%BB%E8%A7%88%2F%E5%8F%99%E4%BA%8B%E6%96%87%E6%9C%AC%E8%A7%84%E8%8C%83%2F%E9%99%84%E5%BD%95A_%E5%87%A1%E4%BA%BA%E6%B5%81%E6%9E%84%E6%80%9D%E6%A0%A1%E5%87%86.md`
+   - 附录 B（超约 50 字交稿前读）：`GET http://192.168.20.246:8080/api/file?path=00_%E6%80%BB%E8%A7%88%2F%E5%8F%99%E4%BA%8B%E6%96%87%E6%9C%AC%E8%A7%84%E8%8C%83%2F%E9%99%84%E5%BD%95B_%E5%8E%BBAI%E5%91%B3%E7%99%BD%E5%90%8D%E5%8D%95.md`
+   - 排查/说明/问答等解释性文本不适用本规范，按 `06_工具知识/_写作规范.md`。
+4. **冲突裁决与交稿纪律**：
+   - 冲突裁决顺序：`本次明确指令 > 02_设定文档/Soul.md 铁则与已确认设定 > 上游剧本或指定原文 > 规范正文 > 附录 A（只管构思层）> 附录 B（只管语言层）`；
+   - 交稿前按规范自动修订去 AI 味（超过约 50 字可跑 `python3 ~/.gemini/config/skills/chi-wentao-narrative-style/scripts/check_draft.py --kb http://192.168.20.246:8080 <稿件>` 辅助定位），**只交终稿，不附检查报告**（用户问起再说明；仅正文后按需列出 `【新增设定待确认】` 或 `【待主创裁决】`）。
+
+### 7.2 凡尘劫·叙事知识库只读检索实战
+
+- **服务器地址（`base`）**：`http://192.168.20.246:8080`（访客只读免鉴权，严禁调用上传/编辑/删除接口）
+- **标准调用命令（`curl` 必加 `--noproxy '*'` 防本地代理劫持，`/api/file` 响应为 JSON 用 `jq -r '.content'` 取正文）**：
+  ```bash
+  # 1) 查看顶层与二级目录（全量树较大，务必通过 jq 过滤）
+  curl -sS --noproxy '*' --max-time 5 "http://192.168.20.246:8080/api/tree" \
+    | jq '[.tree.children[] | {name, path, subdirs: [.children[]? | select(.type=="dir") | .name]}]'
+  # 2) 全文关键词检索
+  curl -sS --noproxy '*' --get --max-time 5 "http://192.168.20.246:8080/api/search" \
+    --data-urlencode "q=关键词" | jq '.results[:10]'
+  # 3) 读取权威文档正文
+  curl -sS --noproxy '*' --get --max-time 5 "http://192.168.20.246:8080/api/file" \
+    --data-urlencode "path=01_实体库/README.md" | jq -r '.content'
+  ```
+- **StoryBible 权威检索优先级**：
+  1. 最高母题与铁则：`02_设定文档/Soul.md`（「凡人 · 逆天改命 · 因果」「各渡其劫，天劫为账」；「天」是恒常规则而非具象反派；NPC 由其「劫」驱动，无脸谱化善恶）；
+  2. 单一真相源（优先查）：`01_实体库/`（`人物/`、`名词/`、`势力/`、`方法/`、`脉络/`），其次查 `02_设定文档/` 与既有配音台词表。
+- **macOS 排障与离线兜底**：
+  - 若 macOS 终端 1ms 报错 `Immediate connect fail for 192.168.20.246: No route to host`，系「系统设置 → 隐私与安全性 → 本地网络（Local Network）」未开启 Antigravity，提醒用户开启；
+  - 若不在公司内网导致不可达，须明确声明「当前不在内网/知识库不可达」，写叙事正文时按规范停止生成；仅涉及命名草案讨论时将未核实专名标为「待核对知识库 / 待主创裁决」。
+
+### 7.3 战斗策划专项细则（战斗台词与起名工作）
+
+1. **战斗台词 / 战斗叙事合集 / BOSS 与怪物语音 / 对白 / 林飞 OS**：
+   - 先查知识库对应人物传记、立场、修为处境与所知信息边界（先填三层知情账本，严禁说出角色不可能知道的信息）；
+   - 对白单句约 **14～22 字**（一般 **≤40 字**），格式 `说话人（动作）：台词`，多句往返每两三句插具体动作或物件反应；林飞 OS 第一人称常规 **20～60 字**，只写盘算、自我说服、身体感受或克制自嘲；
+   - 战斗内触发台词（阶段转换、残血、招式语音、战斗叙事合集）重短促冷峻与当前战局判断：写试探、惜命、资粮算计、伤势反应或术法压迫，**严禁热血宣言、空洞狂笑、复仇独白与三连排比**；
+   - 身份声音区分：长辈重利弊叮嘱、父亲重具体生活往事与实处保护、底层散修重切身资粮与安危、上位修士重惜字与利害决断、神智失常者用断裂字句与称呼倒退呈现。
+2. **战斗起名工作（技能 / 招式 / 功法 / Buff / 法宝 / 丹药 / 器物 / 怪物 / 叙事合集）**：
+   - **防重名防串味 + 三端同名**：起名前先查知识库同宗门/流派/地域谱系与现有策划表；技能名落地时须保持 Excel `ResSpellNew`（`#` 列）、技能编辑器 `skill_data.skillName`、行为树黑板 `技能GA#<技能名>` 三端 100% 一致；
+   - **从修真机理与实物特征命名，拒绝武侠换皮与 AI 空词**：
+     - 功法/技能/招式/Buff 名：从灵力属性、运行机理、术法形态、施术动作或代价切入（如引灵、封镇、摄物、蚀脉、聚灵），禁止武侠招式硬套“灵/仙/神”字，禁止无依据堆砌“宿命、永恒、苍穹、神魔、深邃、岁月、洪流、破灭”；
+     - 法宝/丹药/器物名：体现具体材质、器型、原料、产地或驱动特征（竹、玉、铜、骨、符纸、阵盘、灵草等）；物品短注按古白话判断句或四/六字短句（“X者，Y。……”），先定义再用法或限度；
+     - 人物/怪物/地点/宗门名：贴合阶层、水土、生计或妖兽习性，底层散修不顶浮夸仙神名号；
+   - **交付节制**：除非用户要求多套备选或命名阐释，默认直接给出最贴合修真机理与知识库谱系的定稿名称。
+
+---
+
+## 8. HTML 汇报生成与 Chrome 独立浏览规范（强制）
+
+凡输出多模块排查报告、竞品/机制调研、对比表格或交付验收汇报的 `.html` Artifact（`UserFacing: true`，右侧预览窗展示，不用 `<agent-embed>` 内联），**必须同时满足 Antigravity 预览与 Chrome 浏览器独立打开（含转发同事离线查看）双场景要求**：
+
+1. **禁止依赖无 fallback 的宿主私有 CSS 变量（防黑白退化）**：
+   - Antigravity 内置 `generative_ui` 的 `var(--primary)` / `var(--card)` / `var(--error)` 等变量仅在宿主 iframe 内注入，**在 Chrome 直接打开 `.html` 时全部为空，会导致页面退化为纯黑白**；
+   - 因此必须在 `<style>` 的 `:root` 与 `[data-theme="dark"]` 中**显式声明完整的十六进制/RGB 彩色设计变量**，并提供右上角「浅色 / 深色主题」切换按钮。
+2. **100% 纯内联自包含（零外部受限 CDN 依赖）**：
+   - 所有排版布局（响应式 Grid/Flex、圆角卡片、彩色徽章、进度条、表格横向滚动容器）均使用原生内联 CSS 编写，不依赖外部 CDN 脚本才能渲染，保证 Chrome `file://` 双击毫秒级完整呈现，桌面与窄屏均无横向溢出。
+3. **色彩层次饱满、语义清晰（严禁黑白灰单色页）**：
+   - 顶部标题区或指标卡需有清晰的主题色彩区分；
+   - 架构分层、分类模块使用高辨识度多色系（如靛蓝 `#4f46e5`、青蓝 `#0891b2`、翡翠绿 `#059669`、紫罗兰 `#7c3aed`、琥珀橙 `#d97706`、玫瑰红 `#e11d48`）及对应浅色柔光底纹徽章；
+   - 风险/优先级严格按语义着色（`P0/严重` 珊瑚红、`P1/高风险/预警` 琥珀橙、`P2/建议/正常` 靛蓝或翡翠绿），`<canvas>` / SVG 图表同样使用显式彩色调色盘并随主题切换重绘。
