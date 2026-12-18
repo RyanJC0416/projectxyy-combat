@@ -22,7 +22,7 @@
 6. **逻辑类改动必须做只读代码链路审计**：导入成功 ≠ 逻辑生效；改完链路后必须拉只读 subagent 核查源码，给出「文件:行号」证据。
 7. **`p4 revert` 前必须先备份**：`p4 revert` 会连本地未入库改动一并抹掉，执行前先备份并逐字节比对。
 8. **修改 Timeline 必须 `.playable` 与导出的 `.asset` 成对同步落盘**：同名、`.asset` 内 `_name == 文件名`；单改 `.playable` 不重新导出 `.asset`，或只改 `.asset` 不改 `.playable` 均属违规，且须纳入同一 CL，交付前必跑 `check_timeaction_pairs.py`。
-9. **修改前必须先核查最新版本再拉新，过期二进制表只允许安全重放**：编辑任何 Perforce 受控文件（尤其是 Excel 大/小表、Tag 三件套、共享资产）前，必须先跑 `p4 fstat` 校验 `haveRev == headRev`（落后必先 `p4 sync` 再 `p4 edit`）；若提交前他人抢先提交导致二进制 `.xlsx` 进入 `unresolved`，**严禁 `p4 resolve -ay`**，必须先备份 → `p4 -C utf8 -x args.txt resolve -at` 拉取 `#head` → 确认无 ID 冲突 → 重跑幂等改表脚本与导表。
+9. **修改前必须先核查最新版本再拉新，过期二进制表只允许安全重放，改表/导表后必做 P4 语义 Diff 防误删内容**：编辑任何 Perforce 受控文件（尤其是 Excel 大/小表、Tag 三件套、共享资产）前，必须先跑 `p4 fstat` 校验 `haveRev == headRev`（落后必先 `p4 sync` 再 `p4 edit`）；若提交前他人抢先提交导致二进制 `.xlsx` 进入 `unresolved`，**严禁 `p4 resolve -ay`**，必须先备份 → `p4 -C utf8 -x args.txt resolve -at` 拉取 `#head` → 确认无 ID 冲突 → 重跑幂等改表脚本与导表。**凡改表/导表完成，必跑 `check_excel_p4_diff.py --cl <CL> --allow-ids <本次ID>` 与 P4 基准逐格 Diff**，确认全部改动严格只服务于当次 feature（零删表、零删列/清空表头、零意外删行、零清空已有单元格、零净单元格数缩水、零越界 ID 改动）；**严禁为了“消除导表/自检报错”而删除或改坏无关表内容，更禁止滥用 `--allow-wipe`/`--allow-shrink`/`--allow-delete` 绕过门禁**。
 10. **所有人文类台词、起名与叙事文本强制遵循「凡尘劫叙事文本规范（项目铁则第 13 条）+ 知识库只读检索」双轨规范**：凡涉及任何台词（战斗台词、战斗叙事合集、BOSS/怪物/NPC 对白、画外音、林飞 OS）、**起名工作**（技能、招式、功法、Buff、法宝/丹药/器物、人物/怪物、地点/宗门/合集等一切命名）、物品/技能短注、书信/玉简/手札/日记/刻文、任务名与追踪文案、诗歌/小说场景/CG 剧本与分镜、人物小传与实体卡叙述段及文本修订（不论是否提风格）：
     - **先核版本再加载三套联动文风 skill**：本机全局 `~/.gemini/config/skills/` 已同步至知识库最新版的，必须先加载 `chi-wentao-narrative-style`（按需联动 `fanren-style` 与 `lieflat-less-ai-tone`），长会话动笔前用 `--check` 复核版本；若 skill 未出现在可用列表（刚装/刚更新需新开会话）、加载失败或版本不符，**直接读取知识库规范文档**（`00_总览/叙事文本规范/凡尘劫叙事文本规范.md`，长篇/场景/CG 构思读 `附录A_凡人流构思校准.md`，超约 50 字交稿前读 `附录B_去AI味白名单.md`）；**读不到规范（断连/404）须如实告知并停止，绝不凭印象生成**；
     - **冲突裁决顺序（6 级）**：本次明确指令 > `02_设定文档/Soul.md` 铁则与已确认设定 > 上游剧本或指定原文 > 规范正文（`chi-wentao-narrative-style`）> 附录 A（`fanren-style`，只管构思层）> 附录 B（`lieflat-less-ai-tone`，只管语言层）；解释性文本（排查/说明/问答）不在此列，走 `06_工具知识/_写作规范.md`；
@@ -40,8 +40,9 @@
 | **让 Buff 播动画** | `GameplayCueTimeActionDurational` + TimeAction（`buff_<tid>`，`.playable` + `.asset` 成对）；禁用 `OneShot`（不管停） |
 | **做「周围有某状态才能放」** | 走程序正式门闩：`ProximityTargetGateConfig` + `ProximityGatedSpellAbilityAsset`，不要自写每帧扫描 |
 | **改 GE / Buff** | 走 `tz-unity` `gas_ge_create` / `gas_ge_query` 或 Unity Inspector 原生序列化（**严禁手改 GE YAML**；`Duration` 单位为秒，Excel `buff_duration` 为毫秒，两处同步改）；禁操作需 `Restriction.Input.DisableMove` + `BlockAbilityTags: [Asset.Spell]` |
+| **运行态查玩家/对象状态** | Play Mode 下直接调 `tz-unity` `unit_runtime_state`（复用 Buff 调试工具 `I_BuffService.Diagnostics` + GAS `TZAbilitySystemComponent` + `BigworldStanceInfo`）：`action: "inspect"`（默认 `rid: "0"` 查主角，传具体 `rid` 查任意 NPC/怪物）一次拿全活跃/历史 Buff、活跃 GE、显式/父级/阻断 Tag、激活 GA 与移动姿态；不知目标 `rid` 先调 `action: "list_units"`。排查技能/闪避/飞行被意外禁用时**先查实机运行态再改 GE**，防改错资产 |
 | **改 Tag** | 优先调 `tz-unity` `gas_tag_batch_create`（`Names` 传 JSON 数组）同步三件套：`GameplayTagsAsset.asset` + `TagLib.gen.cs` + `GameplayTagsManager.gen.cs`（极易与人冲突，改前 `p4 opened`） |
-| **改 Excel 表** | 改前 `p4 fstat` 校验 `haveRev == headRev`（过期标黄禁 `-ay`，走 `resolve -at` + 重放）；大表（`original_excel/`）+ 小表（`excel/`）同 CL；**禁用 `openpyxl` 保存，且严禁 `ElementTree.tostring` 整文件重序列化原生大表 XML**（会丢弃未引用命名空间 `xmlns:x14ac`/`xr2`/`xr3` 导致 `mc:Ignorable` 损坏报废），须用纯字符串级幂等 zip/XML 手术（降级 `<f>`、重算全表 `sharedStrings count`）；**改表与导表后必跑 `check_excel_ooxml.py --cl <CL>` + `BinTools` 双硬自检**；**不收 `data.bytes` 进 CL** |
+| **改 Excel 表** | 改前 `p4 fstat` 校验 `haveRev == headRev`（过期标黄禁 `-ay`，走 `resolve -at` + 重放）；大表（`original_excel/`）+ 小表（`excel/`）同 CL；**禁用 `openpyxl` 保存，且严禁 `ElementTree.tostring` 整文件重序列化原生大表 XML**（会丢弃未引用命名空间 `xmlns:x14ac`/`xr2`/`xr3` 导致 `mc:Ignorable` 损坏报废），须用纯字符串级幂等 zip/XML 手术（降级 `<f>`、重算全表 `sharedStrings count`）；**改表与导表后必跑 `check_excel_ooxml.py --cl <CL>` + `check_excel_p4_diff.py --cl <CL> --allow-ids <本次ID>` + `BinTools` 三硬自检**（严禁为“没报错”误删/改坏表内容）；**不收 `data.bytes` 进 CL** |
 | **P4 落盘** | 改前 `p4 fstat` 校验最新；中文路径用 `p4 -C utf8 -x args.txt <cmd>`，含 `@/#/%/*` 路径须转义（`@→%40`）；`p4 change -i` 带真 Tab 且保留 `Files:` 段；`p4 status` 限目录并过滤 Unity 顺带重序列化的无关 `.playable` |
 | **人文台词 / 叙事文本** | **遵循项目铁则第 13 条**：优先加载最新 `chi-wentao-narrative-style`（联动 `fanren-style` + `lieflat-less-ai-tone`，长会话写前 `--check`；未加载/版本不符时直读知识库规范正文与附录 A/B，读不到即停）；先查知识库 `Soul.md` 与 `01_实体库/`；对白单句 14～22 字（≤40 字）、动作在前情绪在后，交稿前自动自检只交终稿（超 50 字跑 `check_draft.py`）；解释性文本走 `06_工具知识/_写作规范.md` |
 | **所有人文起名工作** | **先查知识库既有谱系与策划表防重名防串味**（技能/招式/功法/Buff/法宝/丹药/器物/人物/怪物/地点/宗门/合集命名）；加载最新 `chi-wentao-narrative-style`（战斗起名细则见 `projectxyy-combat-sop` §7.3）；从修真机理与材质形制出发，严禁武侠换皮与 AI 空词；短注用古白话短句 |
@@ -70,7 +71,7 @@
 - **战斗制作与交付 SOP**（行为树、技能拆分/新建、GE/Buff、Timeline、Excel 手术、交付检查）：
   - `~/.gemini/config/plugins/projectxyy-combat/skills/projectxyy-combat-sop/SKILL.md`
   - 完整原始手册与脚本源码参考：`~/.gemini/config/plugins/projectxyy-combat/skills/projectxyy-combat-sop/references/combat_agent_handoff.md`
-  - 现成工具脚本（直接复用，不要重写）：`~/.gemini/config/plugins/projectxyy-combat/scripts/`（含 `sync_sop.mjs`、`start_unity_mcp.sh`、`check_timeaction_pairs.py`、`check_excel_ooxml.py`、`bt_layout.py`、`bt_json_tool.py`、`bt_outline.py`、`add_buff_rows_v3.py`）
+  - 现成工具脚本（直接复用，不要重写）：`~/.gemini/config/plugins/projectxyy-combat/scripts/`（含 `sync_sop.mjs`、`start_unity_mcp.sh`、`check_timeaction_pairs.py`、`check_excel_ooxml.py`、`check_excel_p4_diff.py`、`bt_layout.py`、`bt_json_tool.py`、`bt_outline.py`、`add_buff_rows_v3.py`）
 - **人文台词、起名工作与修真叙事文风 SOP（铁则第 13 条）**：
   - **三套官方文风 skill（由知识库 `manifest.json` 校验 SHA256 自动同步至全局 `~/.gemini/config/skills/`，严禁手改文件）**：
     - `chi-wentao-narrative-style`（主体母本，含 A/B 两轴蒸馏、知情账本、评分审校与 `scripts/check_draft.py`）

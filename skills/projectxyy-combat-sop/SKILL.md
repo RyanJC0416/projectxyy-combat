@@ -30,8 +30,21 @@ description: >-
    - **Mac Console 已知噪音**：本机未装 Houdini 时 Console 常驻 1 条 `Could not find Houdini Engine library at /Applications/Houdini/Houdini20.5.487`（`HEU_Platform.cs`），属已知环境噪音，验收时重点确认 **0 条本次新增编译/资产导入报错**。
 5. **Unity 资产优先走 `tz-unity` MCP / 原生管线；Timeline 暂无写工具时允许受控改 `.playable` + 走项目官方导出**（`Assets/Packages/Frameworks/GameplayAbilities/Editor/Mcp/`、`Assets/Editor/skill_editor/mcp/`）：
    - **安全红线**：严禁对 Unity YAML 做无边界粗暴正则批量替换（历史案例：2026-12-04 曾因正则改 `skill_group_name:` 多插换行导致 6 个 `bullet_data_711xx.asset` 触发 `Unable to parse file` 解析崩盘），且**严禁手改运行时导出的 `time_action/*.asset`**。在 `tz-unity` 尚无 Timeline 写工具时，允许对 `.playable` 做精准、上下文锚定的字段修改，但改完必须立即 `refresh_unity` + `read_console` 验零解析报错，再通过项目官方 TimeAction 导出管线重新生成 `.asset`。
-   - **GAS 写/查工具**：`gas_tag_batch_create`（批量建冷却 Tag 首选：`action: "create"`、**`Names` 必须传 JSON 字符串数组**，严禁传 JSON 字符串、`FailureMode: "stop_on_error"`、`GenerateCode: true`、`RefreshAssetDatabase: true`）、`gas_ga_create`、`gas_ge_create`、`gas_mmc_create`、`gas_spell_editor_sync`（同步生成 `skill_data_<tid>.asset`、注册分组并投影 `ResSpellNew`）、`gas_ga_query`（`action: "get"` 时标识符参数大写开头 `Path`/`Guid`/`UniqueName`/`Name`）、`gas_ge_query`、`gas_tag_query`、`gas_asset_query`。
+   - **GAS 写/查与运行态工具**：`gas_tag_batch_create`（批量建冷却 Tag 首选：`action: "create"`、**`Names` 必须传 JSON 字符串数组**，严禁传 JSON 字符串、`FailureMode: "stop_on_error"`、`GenerateCode: true`、`RefreshAssetDatabase: true`）、`gas_ga_create`、`gas_ge_create`、`gas_mmc_create`、`gas_spell_editor_sync`（同步生成 `skill_data_<tid>.asset`、注册分组并投影 `ResSpellNew`）、`gas_ga_query`（`action: "get"` 时标识符参数大写开头 `Path`/`Guid`/`UniqueName`/`Name`）、`gas_ge_query`、`gas_tag_query`、`gas_asset_query`、**`unit_runtime_state`**（Play Mode 运行态只读排查玩家或任意单位的 Buff / GE / Tag / 能力 / 姿态）。
    - **Timeline / 阵型 / 行为树 / ECA 工具**：`timeline_query`、`phalanx_context` / `phalanx_explain` / `phalanx_schema` / `phalanx_recommend`、`bt_*`（完整编辑会话流）、`eca_builder`、`paradoxnotion_graph_query`。**修改 Timeline 必须同时包含 `.playable` 与官方导出的 `.asset` 两侧同步更新并纳入同一 CL**（严禁只改单侧，严禁手改导出的 `.asset`）。
+6. **Play Mode 运行态单位状态速查路径（`unit_runtime_state`，复用 Buff 调试工具与 GAS 调试器接口）**：
+   - **工具位置与底层数据源**：`Assets/Editor/MCPTools/UnitRuntimeStateTool.cs`（`tz-unity` MCP `gas` 组），只读直连项目既有调试接口：
+     - **Buff 调试窗口核心接口**（`程序/战斗/Buff调试` → `BuffRuntimeDebuggerWindow`）：`GameInstance.Instance.GetSystem<I_BuffService>()?.Diagnostics.FillSnapshots(...)`；
+     - **GAS 运行态接口**（同 `GASDebugModule`）：`TZAbilitySystemComponent` 的 `GameplayEffectContainer.BorrowGameplayEffects()`、`GameplayTagCountContainer`、`BlockedAbilityTags`、`AbilityContainer.AllGameplayAbilitySpecs`；
+     - **3C 移动姿态**：`CharacterBlackboardComponent.Blackboard.BigworldStanceInfo`。
+   - **标准调用流程（Play Mode 下直接调 `tz-unity` `unit_runtime_state`）**：
+     1. **查当前主角全量状态**（Buff + GE + Tag + 阻断能力 Tag + 激活 GA + 姿态）：
+        ```json
+        { "action": "inspect" }
+        ```
+        常用可选过滤参数：`include_terminal: true`（含已结束/添加失败的 Buff 诊断记录）、`buff_tid: 1000022`（精确查某 Buff）、`tag_filter: "Fly"`（按关键词过滤 Tag）、`include_all_tags: true`（含父级继承 Tag）、`include_all_abilities: true`（含全部已授予 GA）。
+     2. **查任意 NPC / 怪物状态**：先调 `{ "action": "list_units" }` 获取主角与当前 Buff 诊断中的全部 `rid`（含 `tid` 与活跃 Buff 数），再调 `{ "action": "inspect", "rid": "<目标rid>" }`。
+   - **实战原则**：遇到“某效果/限制不生效”或“闪避/移动/飞行被意外禁用”时，Play Mode 下**第一时间跑 `unit_runtime_state(action="inspect")`** 对账 `buffs` ↔ `active_effects` ↔ `explicit_tags` / `blocked_ability_tags`，先确认挂在身上的真实 Buff Tid 与 GE 名，避免盲改错资产（2026-12-16 踩坑：主线 `10100` 挂的是 `1000022 / GE_GE_BuffJinFei`，而非 `1000047 / GE_DisableRunFly`）。
 
 ---
 
@@ -144,7 +157,7 @@ description: >-
   - 正确做法：在完好原生 `.xlsx` 基底上做**纯字符串级幂等 zip/XML 手术**（参考 `scripts/add_buff_rows_v3.py`），原封不动保留原始 XML 声明、`xmlns:*` 声明与既有行字节，仅做 `<dimension>` / 行追加 / `sharedStrings` 更新。
 - **克隆行公式降级**：带 `<f>` 的单元格（尤其是共享公式 `<f t="shared" ... si="0">`）必须降级为静态值写回，禁止出现重复 `si`。
 - **`sharedStrings` `count` 重算**：必须等于全工作簿所有 `xl/worksheets/sheetN.xml` 中 `<c ... t="s">` 引用总数，不可只加新增条数。
-- **先关 Excel 再操作文件**（检查 `~$*.xlsx` 锁文件），改完后必须跑下述 **5.4 改表 / 导表 OOXML 硬自检**。
+- **先关 Excel 再操作文件**（检查 `~$*.xlsx` 锁文件），改完与导表后必须跑下述 **5.4 OOXML 硬自检** 与 **5.5 P4 基准单元格级语义 Diff 硬门禁**。
 
 ### 5.2 Mac 原生导表与 `XYY_Mac_Helper` v2.14.1 工具链
 - **人工入口**：`XYY_Mac_Helper` v2.14.1 单窗工作台（`⌘1` 总览/Watchdog v5、`⌘2` 导表工具、`⌘3` 提交工具 SubmitTool + 关联 TAPD、`⌘4` TAPD 看板与置顶浮窗、`⌘5` Mac 适配 6 模块分组）。
@@ -156,7 +169,7 @@ description: >-
       --checkout-cl <CL> --json
     ```
   - MCP 工具：`exporter_scan_tables` / `exporter_check_sync` / `exporter_export_sheets` / `exporter_run_bintools` / `exporter_verify_cl`。
-  - **验收标准**：`formulas_written == 0`、`bintools.check_errors == []`、本地 `data.bytes` 已更新且**绝不把 `data.bytes` 收进提交 CL**。
+  - **验收标准**：`formulas_written == 0`、`bintools.check_errors == []`、`check_excel_ooxml.py` 与 `check_excel_p4_diff.py` 均 0 ERROR、本地 `data.bytes` 已更新且**绝不把 `data.bytes` 收进提交 CL**。
 - **Agent 与 `~/.local/bin/xyy-submit` 的边界**：可用 `info` / `list-cls` / `cl-detail` / `reconcile-preview` 等辅助查询与校验，**严禁调用 `xyy-submit submit`**（提交权归自然人）。
 
 ### 5.3 二进制 Excel 过期 / 并发提交「安全重放」流程
@@ -166,7 +179,7 @@ description: >-
 3. 对待 resolve 的二进制 `.xlsx` 写 UTF-8 路径清单并执行 **`p4 -C utf8 -x args.txt resolve -at`**（以 `#head` 覆盖为新基线，同时保持文件仍在原 pending CL 的 `edit` 状态；若尚未 sync，则备份后 `p4 revert` → `p4 sync` → `p4 edit -c <CL>`）。
 4. 对比新 `#head` 与旧基线，确认他人新增行与本次新增 ID **零冲突**。
 5. 重新运行幂等改表脚本 → 重新运行 `xyy-export run-pipeline` 生成小表并跑 `BinTools`。
-6. 复核：导出小表同时包含他人新增行与本次全部行、`formulas_written == 0`、`p4 resolve -n` 为空、CL 中 0 `.bytes`。
+6. 复核：跑 `check_excel_ooxml.py --cl <CL>` 与 `check_excel_p4_diff.py --cl <CL> --allow-ids <本次ID>` 确认同时包含他人新增行与本次全部行（0 删行、0 清空）、`formulas_written == 0`、`p4 resolve -n` 为空、CL 中 0 `.bytes`。
 
 ### 5.4 改表 / 导表 OOXML 硬自检（强制，交付前必跑）
 凡修改或导出任何 `.xlsx`（大表或小表），在 `BinTools` 跑通前后**必须**执行统一 OOXML 自检脚本，**返回码必须为 `0`（0 ERROR）**：
@@ -186,6 +199,31 @@ python3 ~/.gemini/config/plugins/projectxyy-combat/scripts/check_excel_ooxml.py 
 8. **小表零公式**：`excel/` 路径下导出的小表必须 `0` 条 `<f>` 公式；
 9. **`openpyxl` 可读性**：`openpyxl.load_workbook(..., data_only=False)` 零异常加载（`--strict` 同时要求零 `UserWarning`）。
 
+### 5.5 改表 / 导表后 P4 基准单元格级语义 Diff 硬门禁（强制，防误删与越界改动）
+历史曾多次发生导表或修错过程中静默删除原表行/列、清空已有单元格、或“为了消除报错而改坏原有表内容”的事故。凡涉及任何 Excel 大表或小表修改/导出，在 `xyy-export` / `BinTools` 完成后、交付 CL 前，**必须**执行与 P4 基准版的单元格级语义 Diff 校验，**返回码必须为 `0`（0 ERROR）**：
+```bash
+python3 ~/.gemini/config/plugins/projectxyy-combat/scripts/check_excel_p4_diff.py \
+  --cl <CL> \
+  --workspace /Volumes/UnityMac/WorkSpace_Ryan_Mac \
+  --allow-ids <本次feature涉及的逗号分隔ID列表>
+# 若仅检查单个/多个文件（不传 --allow-ids 也会打印全部新增与修改行，并拦截所有删行/清空/缩水）：
+python3 ~/.gemini/config/plugins/projectxyy-combat/scripts/check_excel_p4_diff.py --workspace /Volumes/UnityMac/WorkSpace_Ryan_Mac <大表.xlsx> <小表.xlsx>
+```
+脚本默认强制拦截 8 条红线（命中任一条即返回非 0 阻断交付）：
+1. **过期版本拦截（`STALE_FILE`）**：`haveRev != headRev` 直接报错；
+2. **删工作表拦截（`DELETED_SHEET`）**：P4 基准中任意工作表在本地丢失；
+3. **表头/元信息清空拦截（`HEADER_META_WIPED`）**：第 1～4 行（`程序英文名`、表名、类型/备注行）已有非空元信息被清空；
+4. **删列/改列名拦截（`DELETED_OR_CHANGED_COLUMN`）**：表头字段列被删或改名；
+5. **删行拦截（`DELETED_ROWS`）**：P4 基准中任意主键行在本地消失；
+6. **清空已有单元格拦截（`WIPED_CELLS`）**：已有行或辅助表中任意非空单元格变为 `None`/空串（精准捕获导表丢缓存值、截断尾部列或公式损坏）；
+7. **内容净缩水拦截（`CONTENT_SHRINKAGE`）**：工作表非空单元格总数较 P4 基准净减少；
+8. **越界修改拦截（`OUT_OF_SCOPE_ID`）**：传入 `--allow-ids` 时，凡不在当次 feature 白名单内的 ID 发生新增/修改/删除一律阻断。
+
+**执行纪律（铁律）**：
+- **绝不允许为了“导表不报错”或“自检过绿”而删除无关行/列、清空异常字段或破坏原有表内容**；
+- **严禁默认传 `--allow-wipe` / `--allow-shrink` / `--allow-delete` 绕过门禁**：仅当用户/本次 feature 明确要求删除指定 ID 或清空特定字段时才允许精确放行（如 `--allow-delete <明确要删的ID>`），且必须在交付清单中逐条列出被删/被清空的旧值供自然人复核；
+- **大表 ↔ 小表增量对称核对**：肉眼核对脚本输出的每张大表与对应导出的小表 `rows / cells (Δ) / +add / -del / ~mod` 完全一致，且所有 `[+ADD]` / `[~MOD]` 条目 100% 仅服务于当次 feature。
+
 ---
 
 ## 6. 交付前检查清单与只读审计
@@ -193,7 +231,7 @@ python3 ~/.gemini/config/plugins/projectxyy-combat/scripts/check_excel_ooxml.py 
 1. **只读代码链路审计**（逻辑/技能链路改动必做）：拉只读 subagent 核查从表/入口 → GA → 流图 → Timeline/TimeAction → 数值/Buff 的源码，输出「文件:行号」证据。
 2. **交付自检**：
    - 所有 `edit` 状态文件经 `p4 fstat` 验证 `haveRev == headRev`，且 `p4 resolve -n` 为空；
-   - **所有涉及改动/导出的 Excel 大表与小表**：已通过 `check_excel_ooxml.py --cl <CL>`（0 ERROR）与 `BinTools`（`check_errors == []`）双自检，大/小表数据一致、小表 0 公式、无 `data.bytes` 混入 CL；
+   - **所有涉及改动/导出的 Excel 大表与小表**：已通过 `check_excel_ooxml.py --cl <CL>`（0 ERROR）+ **`check_excel_p4_diff.py --cl <CL> --allow-ids <本次ID>`（0 删行/0 清空/0 越界、大/小表单元格增量对称且 100% 仅服务于当次 feature）** + `BinTools`（`check_errors == []`）**三硬自检**，小表 0 公式、无 `data.bytes` 混入 CL；
    - `check_timeaction_pairs.py` 过滤确认本次涉及 ID 0 孤儿、0 未导出且 `_name == 文件名`；
    - **所有产出的行为树**交付前必须同时满足「排版 + comments 两者缺一不可」：① 防重叠紧凑排版（`H_GAP=40`、`V_GAP=60`、跨模块 `MODULE_GAP>=100`、框顶 `V_GAP>=100`、`20px` 网格、`overlaps == 0`、`x_inv == 0`、`m_Name` 无 `(Clone)`）；② 逻辑模块 `_canvasGroups` 注释框（`autoGroup: 1`、`ExpandBy(30,65,30,30)`、框体互不重叠且不误框外部节点）；③ 技能名在 Excel `ResSpellNew`、`skill_data_<tid>.asset`、行为树黑板 `技能GA#<技能名>` 三端 100% 一致；
    - 新增/改动文件（含 `skill_data`/`bullet_data`/分组索引与全部 `.meta`）全部在自己的新 pending CL 内，无 `.bytes` 混入，相关目录 `p4 status` 无遗漏、无无关重序列化 `.playable` 混入（含 `@`/`#`/`%`/`*` 的 P4 路径注意转义为 `%40` 等）；

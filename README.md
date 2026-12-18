@@ -1,7 +1,7 @@
 # projectxyy-combat
 
 《逍遥游 / 凡尘劫》ProjectXYY 策划侧**战斗与人文叙事 SOP**（Antigravity 插件，内置 GitHub 自动同步）：
-- **战斗内容制作与交付**（`projectxyy-combat-sop`）：十条铁律、技能新建/拆分、行为树、Timeline/TimeAction、GE/Buff/Tag、Excel zip/XML 手术、Mac 原生导表、Unity MCP（`tz-unity`）与 Perforce 交付校验；
+- **战斗内容制作与交付**（`projectxyy-combat-sop`）：十条铁律、技能新建/拆分、行为树、Timeline/TimeAction、GE/Buff/Tag、Excel zip/XML 手术、Mac 原生导表、Excel OOXML + P4 基准语义 Diff 防误删门禁、Unity MCP（`tz-unity`）与 Perforce 交付校验；
 - **人文台词、起名与凡尘劫叙事规范（项目铁则第 13 条）**：战斗台词与起名专项细则、`http://192.168.20.246:8080` 知识库只读检索实战，并由 `sync_sop.mjs` 自动从知识库校验 SHA256 同步三套官方文风 skill（`chi-wentao-narrative-style`、`fanren-style`、`lieflat-less-ai-tone`）至全局 `~/.gemini/config/skills/`（及已存在的 CodeBuddy/WorkBuddy 目录），不污染插件 Git 仓库。
 
 ## 快速安装（直接发给你的 Agent）
