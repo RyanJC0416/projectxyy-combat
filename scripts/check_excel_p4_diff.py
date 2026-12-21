@@ -13,6 +13,7 @@
   4. 已有非空单元格被清空（WIPED_CELLS，除非 --allow-wipe 明确放行）
   5. 工作表非空单元格总数净减少（CONTENT_SHRINKAGE，除非 --allow-shrink 明确放行）
   6. 若传入 --allow-ids，出现范围外 ID 的新增/修改/删除（OUT_OF_SCOPE_ID）
+  7. 已有公式单元格被静态化或丢失 <f>（FORMULA_DROPPED，除非 --allow-formula-drop 明确放行）；小表（excel/）含公式直接报错
 """
 from __future__ import annotations
 
@@ -24,6 +25,8 @@ import subprocess
 import sys
 import tempfile
 import warnings
+import xml.etree.ElementTree as ET
+import zipfile
 from typing import Any
 
 import openpyxl
@@ -61,6 +64,55 @@ def col_letter(idx: int) -> str:
         n, r = divmod(n - 1, 26)
         out = chr(65 + r) + out
     return out
+
+
+def col_num(col: str) -> int:
+    n = 0
+    for ch in col:
+        n = n * 26 + (ord(ch) - 64)
+    return n
+
+
+def load_workbook_formulas(path: str) -> dict[str, dict[int, set[str]]]:
+    """扫描工作簿全部工作表 XML，返回 {sheet_name: {row_1based: {col_letter, ...}}}。"""
+    ns_m = "http://schemas.openxmlformats.org/spreadsheetml/2006/main"
+    ns_r = "http://schemas.openxmlformats.org/officeDocument/2006/relationships"
+    res: dict[str, dict[int, set[str]]] = {}
+    with zipfile.ZipFile(path, "r") as z:
+        names = set(z.namelist())
+        if "xl/workbook.xml" not in names or "xl/_rels/workbook.xml.rels" not in names:
+            return res
+        wb = ET.fromstring(z.read("xl/workbook.xml"))
+        rels = ET.fromstring(z.read("xl/_rels/workbook.xml.rels"))
+        rmap = {e.attrib["Id"]: e.attrib["Target"] for e in rels}
+        for sh in wb.findall(f".//{{{ns_m}}}sheet"):
+            sname = sh.attrib.get("name", "")
+            rid = sh.attrib.get(f"{{{ns_r}}}id", "")
+            raw_t = rmap.get(rid, "").lstrip("/")
+            key = raw_t if raw_t.startswith("xl/") else "xl/" + raw_t
+            fmap: dict[int, set[str]] = {}
+            if key in names:
+                root = ET.fromstring(z.read(key))
+                for row in root.findall(f".//{{{ns_m}}}sheetData/{{{ns_m}}}row"):
+                    rn_s = row.attrib.get("r")
+                    if not rn_s:
+                        continue
+                    rn = int(rn_s)
+                    cols: set[str] = set()
+                    for c in row:
+                        if c.find(f"{{{ns_m}}}f") is not None:
+                            ref = c.attrib.get("r", "")
+                            m = re.match(r"([A-Z]+)", ref)
+                            if m:
+                                cols.add(m.group(1))
+                    if cols:
+                        fmap[rn] = cols
+            res[sname] = fmap
+    return res
+
+
+def count_formula_cells(fmap: dict[int, set[str]]) -> int:
+    return sum(len(cols) for cols in fmap.values())
 
 
 def p4_run(args: list[str], cwd: str) -> subprocess.CompletedProcess[str]:
@@ -191,6 +243,9 @@ def diff_sheet_keyed(
     allow_wipe: bool,
     allow_ids: set[str] | None,
     max_samples: int,
+    base_fmap: dict[int, set[str]],
+    local_fmap: dict[int, set[str]],
+    allow_formula_drop: bool,
 ) -> tuple[list[str], list[str], dict[str, Any]]:
     errors: list[str] = []
     details: list[str] = []
@@ -249,11 +304,20 @@ def diff_sheet_keyed(
     if row_only_del:
         details.append(f"  [注] {sname}: {len(row_only_del)} 条无主键行位变动 ({row_only_del[:5]})")
 
-    # 3. 逐行逐格 Diff
+    # 3. 逐行逐格 Diff（含全大表 <f> 公式退化/静态化检查）
     mod_rows = 0
     wiped_cells: list[str] = []
     changed_cells: list[str] = []
     out_of_scope: list[str] = []
+    dropped_formula_cnt = 0
+    dropped_formula_samples: list[str] = []
+
+    for ri in range(data_start):
+        rn = ri + 1
+        lost = sorted(base_fmap.get(rn, set()) - local_fmap.get(rn, set()), key=col_num)
+        if lost:
+            dropped_formula_cnt += len(lost)
+            dropped_formula_samples.append(f"{sname} 表头R{rn}: -{len(lost)}公式({','.join(lost[:4])}{'..' if len(lost) > 4 else ''})")
 
     for k in added_keys:
         rnum, row = local_map[k]
@@ -265,6 +329,19 @@ def diff_sheet_keyed(
     for k in common_keys:
         b_rnum, b_row = base_map[k]
         l_rnum, l_row = local_map[k]
+        lost_f = sorted(base_fmap.get(b_rnum, set()) - local_fmap.get(l_rnum, set()), key=col_num)
+        if lost_f:
+            dropped_formula_cnt += len(lost_f)
+            if len(lost_f) > 4:
+                dropped_formula_samples.append(
+                    f"{sname} id={k} R{b_rnum}: -{len(lost_f)}公式({','.join(lost_f[:4])}..)"
+                )
+            else:
+                dropped_formula_samples.append(
+                    f"{sname} id={k} R{b_rnum}: -{len(lost_f)}公式({','.join(lost_f)})"
+                )
+            if allow_ids is not None and not k.startswith("@ROW_") and k not in allow_ids:
+                out_of_scope.append(f"~{k}(公式丢失)")
         max_c = max(len(b_row), len(l_row))
         row_diffs: list[str] = []
         for ci in range(max_c):
@@ -302,11 +379,19 @@ def diff_sheet_keyed(
             f"OUT_OF_SCOPE_ID({sname}): 命中范围外 ID ({len(out_of_scope)}个) -> {out_of_scope[:max_samples]}"
         )
 
+    if dropped_formula_cnt and not allow_formula_drop:
+        b_ftot = count_formula_cells(base_fmap)
+        l_ftot = count_formula_cells(local_fmap)
+        errors.append(
+            f"FORMULA_DROPPED({sname}): {dropped_formula_cnt} 个公式被静态化/丢失 ({b_ftot} -> {l_ftot}) -> {dropped_formula_samples[:max_samples]}"
+        )
+
     stats = {
         "added": len([k for k in added_keys if not k.startswith("@ROW_")]),
         "deleted": len(disallowed_del),
         "modified_rows": mod_rows,
         "wiped_cells": len(wiped_cells),
+        "dropped_formulas": dropped_formula_cnt,
     }
     return errors, details, stats
 
@@ -317,12 +402,22 @@ def diff_sheet_grid(
     local_rows: list[tuple[Any, ...]],
     allow_wipe: bool,
     max_samples: int,
+    base_fmap: dict[int, set[str]],
+    local_fmap: dict[int, set[str]],
+    allow_formula_drop: bool,
 ) -> tuple[list[str], list[str], dict[str, Any]]:
     errors: list[str] = []
     details: list[str] = []
     max_r = max(len(base_rows), len(local_rows))
     mod_cells = 0
     wiped: list[str] = []
+    dropped_f_cnt = 0
+    dropped_f_samples: list[str] = []
+    for rn, bcols in sorted(base_fmap.items()):
+        lost = sorted(bcols - local_fmap.get(rn, set()), key=col_num)
+        if lost:
+            dropped_f_cnt += len(lost)
+            dropped_f_samples.append(f"{sname}!R{rn}: -{len(lost)}公式({','.join(lost[:4])}{'..' if len(lost) > 4 else ''})")
     for ri in range(max_r):
         br = base_rows[ri] if ri < len(base_rows) else ()
         lr = local_rows[ri] if ri < len(local_rows) else ()
@@ -341,7 +436,11 @@ def diff_sheet_grid(
                 wiped.append(f"{sname}!{ref}: {nbv!r} -> None")
     if wiped and not allow_wipe:
         errors.append(f"WIPED_CELLS({sname}): {len(wiped)} 个辅助表单元格被清空 -> {wiped[:max_samples]}")
-    return errors, details, {"added": 0, "deleted": 0, "modified_rows": mod_cells, "wiped_cells": len(wiped)}
+    if dropped_f_cnt and not allow_formula_drop:
+        errors.append(
+            f"FORMULA_DROPPED({sname}): {dropped_f_cnt} 个辅助表公式被静态化/丢失 ({count_formula_cells(base_fmap)} -> {count_formula_cells(local_fmap)}) -> {dropped_f_samples[:max_samples]}"
+        )
+    return errors, details, {"added": 0, "deleted": 0, "modified_rows": mod_cells, "wiped_cells": len(wiped), "dropped_formulas": dropped_f_cnt}
 
 
 def count_non_empty(rows: list[tuple[Any, ...]]) -> int:
@@ -358,6 +457,7 @@ def diff_excel_against_p4(
     allow_delete: set[str],
     allow_wipe: bool,
     allow_shrink: bool,
+    allow_formula_drop: bool,
     allow_ids: set[str] | None,
     max_samples: int,
 ) -> tuple[list[str], list[str]]:
@@ -380,11 +480,15 @@ def diff_excel_against_p4(
     try:
         export_p4_rev(depot_file, target_rev, base_tmp, workspace)
         base_sheets = load_workbook_grid(base_tmp)
+        base_formulas = load_workbook_formulas(base_tmp)
     finally:
         if os.path.exists(base_tmp):
             os.unlink(base_tmp)
 
     local_sheets = load_workbook_grid(local_path)
+    local_formulas = load_workbook_formulas(local_path)
+    norm_path = local_path.replace("\\", "/")
+    is_small_table = "/excel/" in norm_path and "/original_excel/" not in norm_path
 
     for sname in base_sheets:
         if sname not in local_sheets:
@@ -400,6 +504,13 @@ def diff_excel_against_p4(
         l_rows = local_sheets[sname]
         b_cells = count_non_empty(b_rows)
         l_cells = count_non_empty(l_rows)
+        b_fmap = base_formulas.get(sname, {})
+        l_fmap = local_formulas.get(sname, {})
+        b_f = count_formula_cells(b_fmap)
+        l_f = count_formula_cells(l_fmap)
+
+        if is_small_table and l_f > 0:
+            errors.append(f"SMALL_TABLE_HAS_FORMULAS({sname}): 小表禁止含公式，检测到 {l_f} 条 <f>")
 
         if l_cells < b_cells and not allow_shrink:
             errors.append(
@@ -411,16 +522,19 @@ def diff_excel_against_p4(
             s_errs, s_details, st = diff_sheet_keyed(
                 sname, b_rows, l_rows, hdr_idx, data_start,
                 allow_delete, allow_wipe, allow_ids, max_samples,
+                b_fmap, l_fmap, allow_formula_drop,
             )
         else:
             s_errs, s_details, st = diff_sheet_grid(
                 sname, b_rows, l_rows, allow_wipe, max_samples,
+                b_fmap, l_fmap, allow_formula_drop,
             )
         errors.extend(s_errs)
-        if s_details or s_errs or b_cells != l_cells:
+        if s_details or s_errs or b_cells != l_cells or b_f != l_f:
+            f_part = f", formulas {b_f}->{l_f}" if (b_f > 0 or l_f > 0) else ""
             lines.append(
                 f"  Sheet '{sname}': rows {len(b_rows)}->{len(l_rows)}, "
-                f"cells {b_cells}->{l_cells} (Δ={l_cells - b_cells:+d}), "
+                f"cells {b_cells}->{l_cells} (Δ={l_cells - b_cells:+d}){f_part}, "
                 f"+{st['added']} / -{st['deleted']} / ~{st['modified_rows']} rows"
             )
             lines.extend(s_details)
@@ -442,6 +556,7 @@ def main() -> int:
     parser.add_argument("--allow-delete", default="", help="本次明确允许删除的行 ID（逗号分隔）")
     parser.add_argument("--allow-wipe", action="store_true", help="显式放行清空已有非空单元格（默认禁止）")
     parser.add_argument("--allow-shrink", action="store_true", help="显式放行非空单元格总数净减少（默认禁止）")
+    parser.add_argument("--allow-formula-drop", action="store_true", help="显式放行大表公式被静态化/丢失（默认禁止，仅外链脱离静态化时经披露放行）")
     parser.add_argument("--max-samples", type=int, default=30, help="每张表最多打印的变更样本数（默认 30）")
     args = parser.parse_args()
 
@@ -471,7 +586,8 @@ def main() -> int:
         try:
             errs, details = diff_excel_against_p4(
                 depot, have_rev, head_rev, local_path, args.workspace,
-                args.base, allow_delete, args.allow_wipe, args.allow_shrink, allow_ids, args.max_samples,
+                args.base, allow_delete, args.allow_wipe, args.allow_shrink,
+                args.allow_formula_drop, allow_ids, args.max_samples,
             )
         except Exception as exc:
             errs = [f"DIFF_EXEC_ERR: {type(exc).__name__}: {exc}"]

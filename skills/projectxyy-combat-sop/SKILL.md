@@ -155,7 +155,9 @@ description: >-
   - `openpyxl` 保存会损坏 `externalLinks`、`calcChain`、`printerSettings`；
   - Python `xml.etree.ElementTree.tostring()` 整文件重写 `sheet*.xml` 时，会静默丢弃树中未直接引用的命名空间声明（如 `xmlns:x14ac`、`xmlns:xr2`、`xmlns:xr3`），却保留 `mc:Ignorable="x14ac xr2 xr3"`，导致 Excel 直接判定文件损坏（2026-12-11 CL `246110` 实战踩坑）。
   - 正确做法：在完好原生 `.xlsx` 基底上做**纯字符串级幂等 zip/XML 手术**（参考 `scripts/add_buff_rows_v3.py`），原封不动保留原始 XML 声明、`xmlns:*` 声明与既有行字节，仅做 `<dimension>` / 行追加 / `sharedStrings` 更新。
-- **克隆行公式降级**：带 `<f>` 的单元格（尤其是共享公式 `<f t="shared" ... si="0">`）必须降级为静态值写回，禁止出现重复 `si`。
+- **克隆行公式处理（严格区分「普通数据表」与「技能伤害公式表」）**：
+  - 导出的小表（`excel/` 目录）必须零公式（纯缓存值）；非公式类普通大表（如 `global_buff_战斗.xlsx`）若克隆行带有意外共享公式 `<f t="shared" ... si="0">`，可降级为静态值以避免重复 `si`；
+  - **【绝对红线】`Global_法宝战斗_技能.xlsx` 的 `伤害` 页严禁降级 `<f>` 或直接手填静态计算值**！新增/克隆行必须写入完整的 22 列独立 `<f>` 公式与精确缓存 `<v>`，详见下文 **§5.6 技能伤害表填写与公式红线**。
 - **`sharedStrings` `count` 重算**：必须等于全工作簿所有 `xl/worksheets/sheetN.xml` 中 `<c ... t="s">` 引用总数，不可只加新增条数。
 - **先关 Excel 再操作文件**（检查 `~$*.xlsx` 锁文件），改完与导表后必须跑下述 **5.4 OOXML 硬自检** 与 **5.5 P4 基准单元格级语义 Diff 硬门禁**。
 
@@ -209,7 +211,7 @@ python3 ~/.gemini/config/plugins/projectxyy-combat/scripts/check_excel_p4_diff.p
 # 若仅检查单个/多个文件（不传 --allow-ids 也会打印全部新增与修改行，并拦截所有删行/清空/缩水）：
 python3 ~/.gemini/config/plugins/projectxyy-combat/scripts/check_excel_p4_diff.py --workspace /Volumes/UnityMac/WorkSpace_Ryan_Mac <大表.xlsx> <小表.xlsx>
 ```
-脚本默认强制拦截 8 条红线（命中任一条即返回非 0 阻断交付）：
+脚本默认强制拦截 9 条红线（命中任一条即返回非 0 阻断交付）：
 1. **过期版本拦截（`STALE_FILE`）**：`haveRev != headRev` 直接报错；
 2. **删工作表拦截（`DELETED_SHEET`）**：P4 基准中任意工作表在本地丢失；
 3. **表头/元信息清空拦截（`HEADER_META_WIPED`）**：第 1～4 行（`程序英文名`、表名、类型/备注行）已有非空元信息被清空；
@@ -217,12 +219,53 @@ python3 ~/.gemini/config/plugins/projectxyy-combat/scripts/check_excel_p4_diff.p
 5. **删行拦截（`DELETED_ROWS`）**：P4 基准中任意主键行在本地消失；
 6. **清空已有单元格拦截（`WIPED_CELLS`）**：已有行或辅助表中任意非空单元格变为 `None`/空串（精准捕获导表丢缓存值、截断尾部列或公式损坏）；
 7. **内容净缩水拦截（`CONTENT_SHRINKAGE`）**：工作表非空单元格总数较 P4 基准净减少；
-8. **越界修改拦截（`OUT_OF_SCOPE_ID`）**：传入 `--allow-ids` 时，凡不在当次 feature 白名单内的 ID 发生新增/修改/删除一律阻断。
+8. **越界修改拦截（`OUT_OF_SCOPE_ID`）**：传入 `--allow-ids` 时，凡不在当次 feature 白名单内的 ID 发生新增/修改/删除一律阻断；
+9. **全大表公式静默静态化拦截（`FORMULA_DROPPED` / `SMALL_TABLE_HAS_FORMULAS`）**：扫描全部工作表原始 XML `<f>`，任何基准含公式的单元格在本地丢失 `<f>`（被静态化覆盖）立即阻断并按行汇总缺失列；导出的 `excel/` 小表若残留 `<f>` 同样直接阻断。
 
 **执行纪律（铁律）**：
 - **绝不允许为了“导表不报错”或“自检过绿”而删除无关行/列、清空异常字段或破坏原有表内容**；
-- **严禁默认传 `--allow-wipe` / `--allow-shrink` / `--allow-delete` 绕过门禁**：仅当用户/本次 feature 明确要求删除指定 ID 或清空特定字段时才允许精确放行（如 `--allow-delete <明确要删的ID>`），且必须在交付清单中逐条列出被删/被清空的旧值供自然人复核；
+- **严禁默认传 `--allow-wipe` / `--allow-shrink` / `--allow-delete` / `--allow-formula-drop` 绕过门禁**：仅当用户/本次 feature 明确要求删除指定 ID、清空特定字段或将外部引用行刻意脱离静态化时才允许精确放行（如 `--allow-delete <明确要删的ID>`），且必须在交付清单中逐条披露被删/被清空/被静态化的原公式与旧值供自然人复核；
 - **大表 ↔ 小表增量对称核对**：肉眼核对脚本输出的每张大表与对应导出的小表 `rows / cells (Δ) / +add / -del / ~mod` 完全一致，且所有 `[+ADD]` / `[~MOD]` 条目 100% 仅服务于当次 feature。
+
+### 5.6 技能伤害表（`Global_法宝战斗_技能.xlsx` · `伤害` 页）填写与公式红线（强制）
+
+> **事故教训（2026-12-16 / 2026-12-18 多次实发）**：有 Agent 在 `伤害` 页新增技能伤害行时，直接把计算结果写死为静态值（丢弃 `B / D / G / Q / AZ～BO` 公式，甚至把 `BO` 静态写死为错误文字 `"夹下限"`），或拍脑袋填入 `AV 僵直 = 0 / 1 / 2`、`AQ CD = 0`、把炼气期技能错填成 `AP = 11`（筑基期），导致调参不联动、校验失效与局内伤害严重失真。以下规则为硬性红线，违反一律阻断交付。
+
+#### 1. 绝对禁止直接填值的 22 个公式列（必须保留/写入完整独立 `<f>` 公式 + 精确缓存 `<v>`）
+- **导出与展示列（6 列）**：
+  - `B`（期望伤害）：`ROUND(INDEX(数值参数!$F$19:$F$48,IF(ISNUMBER(AP{r}),MIN(30,MAX(1,INT(AP{r}))),1))*G{r}/10000+Q{r},1)`
+  - `D`（伤害倍率参考）：`G{r}/10000`
+  - `G`（攻击力倍率）：`IF($AO{r}="",AH{r},BL{r})`
+  - `Q`（伤害附加值）：`IF($AO{r}="",AI{r},BM{r})`
+  - `AD`（护身固定伤）：`IF($AO{r}="",AJ{r},0)`
+  - `AE`（伤害转化护身比例）：`IF($AO{r}="",AK{r},10000)`
+- **数值模型与校验列（16 列，`AZ～BO`）**：
+  - `AZ`（档位序）、`BA`（技能僵直 `MAXIFS`）、`BB`（权重和 `SUMIFS`）、`BC`（实际段数 `COUNTIFS`）、`BD`（时间分）、`BE`（消耗系数）、`BF`（原始修正）、`BG`（档内修正）、`BH`（技能 SA）、`BI`（本段 SA）、`BJ`（锚定攻击）、`BK`（r 残值）、`BL`（计算 `dmg_ratio`）、`BM`（计算 `additional_dmg`）、`BN`（每秒效率）、`BO`（校验）；
+  - **OOXML 写法硬规**：
+    1. 所有新增/克隆行统一写**独立 `<f>` 公式**（不复制共享 slave `<f t="shared" si="..."/>`，不产生重复 `si`）；
+    2. `BA / BB / BC / BO` 中的汇总范围必须覆盖全表且**至少为 `$12:$1000`**（若 `max_row > 1000` 须同步扩容，严禁缩回 `$12:$622`）；
+    3. `BN`（空串结果时）与 `BO`（始终返回字符串）的单元格属性必须为 **`t="str"`** + `<f>...</f><v>...</v>`（或 `<v/>`），**绝对禁止写成 `t="s"` 静态共享字符串**（如手写 `"夹下限"`）；
+    4. 写盘时必须按 `数值参数` 页精确算出所有 22 个公式列的缓存值 `<v>`（供 `xyy-export` / `BinCmd` 直接读取），清理过期 `xl/calcChain.xml` 并确保 `workbook.xml` 的 `<calcPr>` 带 `fullCalcOnLoad="1"`；
+    5. **严禁对玩家技能留空 `AO`（档位）来绕过公式直接填 `G/Q`**（仅敌方/Boss 特殊手工行允许留空 `AO` 导出 `AH~AK`）。
+
+#### 2. 所有【输入列】必须按真实项目资产与设定取材（严禁拍脑袋/填 0/占位整数）
+只允许修改以下输入列，且每项必须有实据可查：
+
+| 列 | 字段 | 强制取材来源与填写规范 | 禁止行为 |
+|---|---|---|---|
+| `AL` | `spell_id`（分组键） | 常规连击/多段技能填主技能 `tid`；**蓄力多阶段技能**（单次释放只命中 1/2/3 阶段之一）必须拆为各自独立 `AL = HurtId`（配合 `AT=1, AU=1, AW=1`）避免被 `SUMIFS` 均摊或报 `技能级参数不一致` | 蓄力多阶段共用同一 `AL`；留空导致 `未映射技能` |
+| `AM / AN` | 技能名 / 来源分类 | `AM` 对齐 `技能主表` `#` 列；`AN` 填 `本命普攻` / `功法` / `法宝主动` / `强击` 等真实分类 | 乱填或留空 |
+| `AO` | 档位 | 按技能定位选下拉值：`普攻` / `技能` / `法宝` / `强击` / `神通`；**注意 `普攻` 档标准僵直仅 `0.5s`，`AV > 0.78s` 会隐性撞 `1.25` 上限且 `r=100%` 无固定伤**，慢速蓄力/重击应按定位走 `技能` 或 `强击` | 玩家技能留空 `AO` 绕开公式手填 `G/Q` |
+| `AP` | 技能等级（1～30） | **严格匹配该技能所属境界与投放解锁等级**（炼气 `1～10`、筑基 `11～20`、金丹 `21～30`）；同 `AL` 全部段必须一致 | 炼气期技能错填筑基 `AP=11`；同 `AL` 不同段填不同等级 |
+| `AQ` | `CD(s)` | **必须实查对应 `Assets/datas/gameplay_ability/GameplayEffectLib/CoolDown/GE_CDGA_S<tid>.asset` 的 `Duration` 字段**；仅无冷却的普攻/重击/链式子技填 `0` | 有 `GE_CD` 却偷懒填 `0` 或随手填 `10` 与实际 `12` 不符 |
+| `AR / AS` | 消耗类型 / 消耗值 | 实查对应 `GA_S<tid>.asset` 的 Cost 配置，无消耗填 `无` / `0` | 瞎填 |
+| `AT / AU / AW` | 总段数 / 段序 / 段权重 | 同 `AL` 的 `AT` 必须等于表中实际同组行数（`BC == AT`），`AU` 为 `1..AT`，`AW` 按各段动作节奏与策划预期配权（默认 `1`） | 新增段后忘同步同组其他行的 `AT` 导致 `段数不符` |
+| `AV` | `僵直(s)` | **必须实查对应 `skill_<tid>_tl.playable` / `bullet_<tid>_tl*.playable` 的实际施法硬直或脱手/伤害触发时间点**（优先看 `State.Casting`、`GasBlockSpellAsset`、`Block.Attack`、蓄力阶段时长或 `Hurt` 触发帧，保留 2～3 位小数）；**仅不占用主角硬直的自动脱手法宝才填 `0`** | 功法/普攻/蓄力直接填 `0`，或拍脑袋填 `1` / `2` 整数占位 |
+| `AX` | `k 强度系数` | 默认 `1.0`（位于 `[0.8, 1.25]` 夹取外侧），仅在策划明确要求档内微调或特化强化时调整 | 为凑某个期望伤害乱改 `k` 而掩盖填错的 `AP/AQ/AV` |
+
+#### 3. 推荐写入方式与强制门禁
+- **优先工具**：人工或 Agent 修改 `伤害` 页时，优先使用 `XYY_Mac_Helper` `⌘9 技能数值` 工作台，或直接调用/复用其无损 OOXML 引擎（`MacGPUSafeGuardOnUnity/Resources/skill_damage/skill_damage_server.py` 的 `apply_mutations_to_xlsx`），禁止手写脆性正则拼装公式行；
+- **强制自动门禁**：`check_excel_ooxml.py` 已内置 `Global_法宝战斗_技能.xlsx` 伤害页公式完整性校验（缺失 `B / AZ..BO` 公式、有档位行缺失 `G/Q/AD/AE` 公式、`BO` 写成静态 `t="s"`、汇总区间小于 `max_row`、行号引用错位一律 **ERROR 阻断**；非脱手法宝 `AV<=0` 触发 **WARN**），交付前必须与 `check_excel_p4_diff.py`、`BinTools` 三项同过。
 
 ---
 
@@ -231,7 +274,8 @@ python3 ~/.gemini/config/plugins/projectxyy-combat/scripts/check_excel_p4_diff.p
 1. **只读代码链路审计**（逻辑/技能链路改动必做）：拉只读 subagent 核查从表/入口 → GA → 流图 → Timeline/TimeAction → 数值/Buff 的源码，输出「文件:行号」证据。
 2. **交付自检**：
    - 所有 `edit` 状态文件经 `p4 fstat` 验证 `haveRev == headRev`，且 `p4 resolve -n` 为空；
-   - **所有涉及改动/导出的 Excel 大表与小表**：已通过 `check_excel_ooxml.py --cl <CL>`（0 ERROR）+ **`check_excel_p4_diff.py --cl <CL> --allow-ids <本次ID>`（0 删行/0 清空/0 越界、大/小表单元格增量对称且 100% 仅服务于当次 feature）** + `BinTools`（`check_errors == []`）**三硬自检**，小表 0 公式、无 `data.bytes` 混入 CL；
+   - **所有涉及改动/导出的 Excel 大表与小表**：已通过 `check_excel_ooxml.py --cl <CL>`（0 ERROR，含 `Global_法宝战斗_技能.xlsx` 伤害页 22 列公式完整性硬门禁）+ **`check_excel_p4_diff.py --cl <CL> --allow-ids <本次ID>`（0 删行/0 清空/0 越界/0 静默公式静态化、大/小表单元格增量对称且 100% 仅服务于当次 feature）** + `BinTools`（`check_errors == []`）**三硬自检**，小表 0 公式、无 `data.bytes` 混入 CL；
+   - **凡新增/修改 `Global_法宝战斗_技能.xlsx` 伤害页**：确认 22 列公式全部存在且无静态写死、`AQ(CD)` 与 `GE_CDGA_S<tid>.asset` 一致、`AV(僵直)` 与真实 `.playable` 一致、`AP(等级)` 符合所属境界且 `BO` 无未解释的 `段数不符`/`技能级参数不一致`；
    - `check_timeaction_pairs.py` 过滤确认本次涉及 ID 0 孤儿、0 未导出且 `_name == 文件名`；
    - **所有产出的行为树**交付前必须同时满足「排版 + comments 两者缺一不可」：① 防重叠紧凑排版（`H_GAP=40`、`V_GAP=60`、跨模块 `MODULE_GAP>=100`、框顶 `V_GAP>=100`、`20px` 网格、`overlaps == 0`、`x_inv == 0`、`m_Name` 无 `(Clone)`）；② 逻辑模块 `_canvasGroups` 注释框（`autoGroup: 1`、`ExpandBy(30,65,30,30)`、框体互不重叠且不误框外部节点）；③ 技能名在 Excel `ResSpellNew`、`skill_data_<tid>.asset`、行为树黑板 `技能GA#<技能名>` 三端 100% 一致；
    - 新增/改动文件（含 `skill_data`/`bullet_data`/分组索引与全部 `.meta`）全部在自己的新 pending CL 内，无 `.bytes` 混入，相关目录 `p4 status` 无遗漏、无无关重序列化 `.playable` 混入（含 `@`/`#`/`%`/`*` 的 P4 路径注意转义为 `%40` 等）；

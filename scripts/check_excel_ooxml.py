@@ -28,7 +28,136 @@ def is_small_table(path: str) -> bool:
     return "/excel/" in norm and "/original_excel/" not in norm
 
 
-def check_xlsx(path: str, strict: bool = False) -> tuple[list[str], list[str]]:
+def _check_spell_dmg_sheet(
+    zf: zipfile.ZipFile,
+    names: list[str],
+    sst_texts: list[str],
+    errors: list[str],
+    warns: list[str],
+) -> None:
+    """Global_法宝战斗_技能.xlsx 伤害页专属硬门禁：拦截直接填静态值、漏公式、静态 BO 与区间过短。"""
+    if "xl/workbook.xml" not in names or "xl/_rels/workbook.xml.rels" not in names:
+        return
+    wb_root = ET.fromstring(zf.read("xl/workbook.xml"))
+    rels_root = ET.fromstring(zf.read("xl/_rels/workbook.xml.rels"))
+    rmap = {el.attrib.get("Id", ""): el.attrib.get("Target", "") for el in rels_root}
+    ns_r = "{http://schemas.openxmlformats.org/officeDocument/2006/relationships}id"
+    dmg_path = None
+    for sh in wb_root.findall(".//m:sheet", NS):
+        if sh.attrib.get("name") == "伤害":
+            rid = sh.attrib.get(ns_r, "")
+            tgt = rmap.get(rid, "").lstrip("/")
+            if tgt:
+                dmg_path = tgt if tgt.startswith("xl/") else f"xl/{tgt}"
+            break
+    if not dmg_path or dmg_path not in names:
+        return
+
+    raw = zf.read(dmg_path).decode("utf-8", errors="replace")
+    sh = ET.fromstring(raw)
+    core_cols = [
+        "B", "AZ", "BA", "BB", "BC", "BD", "BE", "BF", "BG", "BH", "BI", "BJ", "BK", "BL", "BM", "BN", "BO"
+    ]
+    gq_cols = ["G", "Q", "AD", "AE"]
+
+    rows_all = sh.findall(".//m:sheetData/m:row", NS)
+    max_row = max((int(r.attrib.get("r", "0")) for r in rows_all), default=0)
+
+    # 检查公式汇总区间 $12:$N 是否覆盖到当前最大行
+    short_ranges = sorted({
+        m.group(0)
+        for m in re.finditer(r"\$(?:AL|AO|AP|AQ|AV|AW)\$12:\$(?:AL|AO|AP|AQ|AV|AW)\$(\d+)", raw)
+        if int(m.group(1)) < max_row
+    })
+    if short_ranges:
+        errors.append(
+            f"SPELL_DMG_RANGE_TOO_SMALL({dmg_path}): 汇总区间未覆盖最大行 R{max_row} -> {short_ranges[:6]}"
+        )
+
+    legacy_missing_d = 0
+    zero_av_rows: list[str] = []
+
+    for row in rows_all:
+        rn = int(row.attrib.get("r", "0"))
+        if rn < 12:
+            continue
+        cells: dict[str, tuple[str | None, str, bool, str | None]] = {}
+        for c in row.findall("m:c", NS):
+            ref = c.attrib.get("r", "")
+            m_ref = re.match(r"^([A-Z]+)\d+$", ref)
+            if not m_ref:
+                continue
+            col = m_ref.group(1)
+            t = c.attrib.get("t", "")
+            f_el = c.find("m:f", NS)
+            v_el = c.find("m:v", NS)
+            val: str | None = None
+            if v_el is not None and v_el.text is not None:
+                if t == "s" and v_el.text.isdigit() and int(v_el.text) < len(sst_texts):
+                    val = sst_texts[int(v_el.text)]
+                else:
+                    val = v_el.text
+            cells[col] = (val, t, f_el is not None, f_el.text if f_el is not None else None)
+
+        aid = (cells.get("A", (None, "", False, None))[0] or "").strip()
+        if not aid:
+            continue
+        ao = (cells.get("AO", (None, "", False, None))[0] or "").strip()
+
+        miss_core = [c for c in core_cols if not cells.get(c, (None, "", False, None))[2]]
+        if miss_core:
+            errors.append(
+                f"SPELL_DMG_MISSING_FORMULA(R{rn} id={aid}): 缺失公式列 {miss_core}（严禁直接填静态值或省略 BO）"
+            )
+        bo_info = cells.get("BO")
+        if bo_info and (bo_info[1] == "s" or (not bo_info[2] and bo_info[0])):
+            errors.append(
+                f"SPELL_DMG_STATIC_BO(R{rn} id={aid}): BO 校验列被写成静态文本 {bo_info[0]!r}（必须为 t=\"str\" 公式）"
+            )
+
+        if ao != "":
+            miss_gq = [c for c in gq_cols if not cells.get(c, (None, "", False, None))[2]]
+            if miss_gq:
+                errors.append(
+                    f"SPELL_DMG_STATIC_EXPORT_COL(R{rn} id={aid} AO={ao}): 导出列 {miss_gq} 缺少公式"
+                )
+            if not cells.get("D", (None, "", False, None))[2]:
+                if rn >= 646:
+                    errors.append(
+                        f"SPELL_DMG_MISSING_D(R{rn} id={aid}): 新增行 D 列缺少公式 G{rn}/10000（当前静态值={cells.get('D',(None,))[0]!r}）"
+                    )
+                else:
+                    legacy_missing_d += 1
+            if ao in ("普攻", "技能", "强击", "神通"):
+                av_raw = cells.get("AV", (None, "", False, None))[0]
+                try:
+                    av_v = float(av_raw) if av_raw not in (None, "") else 0.0
+                except ValueError:
+                    av_v = 0.0
+                if av_v <= 0:
+                    zero_av_rows.append(f"R{rn}({aid})")
+
+        for col, (_val, _t, has_f, f_txt) in cells.items():
+            if has_f and f_txt:
+                cleaned = re.sub(r"数值参数!\$?[A-Z]+\$?\d+(?::\$?[A-Z]+\$?\d+)?", "", f_txt)
+                cleaned = re.sub(r"\$[A-Z]+\$12:\$[A-Z]+\$\d+", "", cleaned)
+                rnums = [
+                    int(x.group(1))
+                    for x in re.finditer(r"(?<![A-Z0-9_])\$?[A-Z]{1,2}\$?(\d+)(?![A-Z0-9_])", cleaned)
+                ]
+                wrong = [x for x in rnums if x != rn]
+                if wrong:
+                    errors.append(f"SPELL_DMG_BAD_ROW_REF({col}{rn} id={aid}): 公式引用错位行 {wrong}")
+
+    if legacy_missing_d:
+        warns.append(f"SPELL_DMG_LEGACY_MISSING_D: 历史行 R12~R645 有 {legacy_missing_d} 行有档位记录未配 D 列公式")
+    if zero_av_rows:
+        warns.append(
+            f"SPELL_DMG_ZERO_AV: {len(zero_av_rows)} 行 普攻/技能/强击/神通 的 AV(僵直)<=0，请核对真实 Timeline 僵直 -> {', '.join(zero_av_rows[:12])}"
+        )
+
+
+def check_xlsx(path: str, strict: bool = False, skip_spell_dmg: bool = False) -> tuple[list[str], list[str]]:
     errors: list[str] = []
     warns: list[str] = []
     if not os.path.exists(path):
@@ -75,9 +204,12 @@ def check_xlsx(path: str, strict: bool = False) -> tuple[list[str], list[str]]:
 
             si_cnt = None
             sst_count_attr = None
+            sst_texts: list[str] = []
             if "xl/sharedStrings.xml" in names:
                 sst = ET.fromstring(zf.read("xl/sharedStrings.xml"))
-                si_cnt = len(sst.findall("m:si", NS))
+                si_nodes = sst.findall("m:si", NS)
+                si_cnt = len(si_nodes)
+                sst_texts = ["".join(si.itertext()) for si in si_nodes]
                 u_attr = sst.attrib.get("uniqueCount")
                 sst_count_attr = sst.attrib.get("count")
                 if u_attr is not None and int(u_attr) != si_cnt:
@@ -131,6 +263,8 @@ def check_xlsx(path: str, strict: bool = False) -> tuple[list[str], list[str]]:
                 errors.append(f"SST_COUNT_MISMATCH: attr={sst_count_attr} actual={total_s_refs}")
             if small and formula_cnt > 0:
                 errors.append(f"SMALL_TABLE_HAS_FORMULAS: count={formula_cnt}")
+            if (not small) and (not skip_spell_dmg) and os.path.basename(path) == "Global_法宝战斗_技能.xlsx":
+                _check_spell_dmg_sheet(zf, names, sst_texts, errors, warns)
     except Exception as exc:
         errors.append(f"ZIP_OPEN_ERR: {exc}")
 
@@ -208,6 +342,7 @@ def main() -> int:
     parser.add_argument("--cl", help="从指定 Perforce CL（pending 或 submitted）自动提取全部 Excel 表")
     parser.add_argument("--workspace", default=os.getcwd(), help="Perforce 工作区根目录")
     parser.add_argument("--strict", action="store_true", help="将警告（ET 声明/openpyxl 警告）也视为失败")
+    parser.add_argument("--skip-spell-dmg-rules", action="store_true", help="仅历史归档排障用：跳过伤害页公式完整性门禁")
     args = parser.parse_args()
 
     targets = list(args.files)
@@ -219,7 +354,7 @@ def main() -> int:
 
     failed = 0
     for fp in targets:
-        errs, warns = check_xlsx(fp, strict=args.strict)
+        errs, warns = check_xlsx(fp, strict=args.strict, skip_spell_dmg=args.skip_spell_dmg_rules)
         tag = "FAIL" if errs else ("WARN" if warns else "PASS")
         print(f"[{tag}] {fp}")
         for e in errs:
