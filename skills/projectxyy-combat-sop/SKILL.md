@@ -32,6 +32,66 @@ description: >-
    - **安全红线**：严禁对 Unity YAML 做无边界粗暴正则批量替换（历史案例：2026-12-04 曾因正则改 `skill_group_name:` 多插换行导致 6 个 `bullet_data_711xx.asset` 触发 `Unable to parse file` 解析崩盘），且**严禁手改运行时导出的 `time_action/*.asset`**。在 `tz-unity` 尚无 Timeline 写工具时，允许对 `.playable` 做精准、上下文锚定的字段修改，但改完必须立即 `refresh_unity` + `read_console` 验零解析报错，再通过项目官方 TimeAction 导出管线重新生成 `.asset`。
    - **GAS 写/查与运行态工具**：`gas_tag_batch_create`（批量建冷却 Tag 首选：`action: "create"`、**`Names` 必须传 JSON 字符串数组**，严禁传 JSON 字符串、`FailureMode: "stop_on_error"`、`GenerateCode: true`、`RefreshAssetDatabase: true`）、`gas_ga_create`、`gas_ge_create`、`gas_mmc_create`、`gas_spell_editor_sync`（同步生成 `skill_data_<tid>.asset`、注册分组并投影 `ResSpellNew`）、`gas_ga_query`（`action: "get"` 时标识符参数大写开头 `Path`/`Guid`/`UniqueName`/`Name`）、`gas_ge_query`、`gas_tag_query`、`gas_asset_query`、**`unit_runtime_state`**（Play Mode 运行态只读排查玩家或任意单位的 Buff / GE / Tag / 能力 / 姿态）。
    - **Timeline / 阵型 / 行为树 / ECA 工具**：`timeline_query`、`phalanx_context` / `phalanx_explain` / `phalanx_schema` / `phalanx_recommend`、`bt_*`（完整编辑会话流）、`eca_builder`、`paradoxnotion_graph_query`。**修改 Timeline 必须同时包含 `.playable` 与官方导出的 `.asset` 两侧同步更新并纳入同一 CL**（严禁只改单侧，严禁手改导出的 `.asset`）。
+
+   #### TimeAction 官方导出安全模板（严禁在 Domain Reload 同步调用）
+   - **硬红线（2026-12-23 实证 + 引擎程序确认）**：**严禁在 `[DidReloadScripts]` 或 `[InitializeOnLoad]` 静态构造体同步路径内调用 `EdSpellTimelineExportUtil.ExportTimelines`、`MonsterDataExporter.Export`、`AssetDatabase.SaveAssets/Refresh`**（会诱发嵌套域重载，叠加 Unity `2022.3.62f2c1` 退 Play Mode 残留 `AsyncInstantiateOperation` 直接 `SIGSEGV 0x10` 崩溃）；**退 Play Mode 后勿紧接着修改/投放 `.cs` 触发域重载**。
+   - **标准安全流程**：先写 `Temp/xyy_export_once.txt`（每行一条 `Assets/.../*.playable` 路径）→ 在 `Assets/Editor/` 放一次性触发脚本（如下模板，适用于 `ExportTimelines` / `MonsterDataExporter.Export` 等无 MCP 写入口的官方导出器）→ `refresh_unity(compile="request")` → 读取 `Temp/xyy_export_result.txt` 确认 `OK` → **立刻删除临时 `.cs`、`.cs.meta`、`Temp/xyy_export_*.txt`** → 再跑 `refresh_unity` + `read_console` 验零报错、零残留与 `check_timeaction_pairs.py`。
+   ```csharp
+   // 禁止上传·仅用于本地验证
+   using System;
+   using System.Collections.Generic;
+   using System.IO;
+   using summer.editor;
+   using UnityEditor;
+   using UnityEngine.Timeline;
+
+   [InitializeOnLoad]
+   internal static class __TempSafeTimelineExporter
+   {
+       private const string TriggerPath      = "Temp/xyy_export_once.txt";
+       private const string ResultPath       = "Temp/xyy_export_result.txt";
+       private const string SessionKeyPrefix = "XYY.TempSafeTimelineExporter";
+
+       static __TempSafeTimelineExporter() => EditorApplication.delayCall += RunOnce;
+
+       private static void RunOnce()
+       {
+           if (!File.Exists(TriggerPath)) return;
+           var runKey = $"{SessionKeyPrefix}.{File.GetLastWriteTimeUtc(TriggerPath).Ticks}";
+           if (SessionState.GetBool(runKey, false)) return;
+           if (EditorApplication.isCompiling || EditorApplication.isUpdating)
+           {
+               EditorApplication.delayCall += RunOnce;
+               return;
+           }
+           if (EditorApplication.isPlayingOrWillChangePlaymode)
+           {
+               File.WriteAllText(ResultPath, "SKIP: PlayMode active, exit PlayMode first.\n");
+               return;
+           }
+           SessionState.SetBool(runKey, true);
+           var paths = File.ReadAllLines(TriggerPath);
+           File.Delete(TriggerPath);
+           try
+           {
+               var list = new List<TimelineAsset>();
+               var missing = new List<string>();
+               foreach (var raw in paths)
+               {
+                   var p = raw.Trim();
+                   if (string.IsNullOrEmpty(p) || p.StartsWith("#")) continue;
+                   var tl = AssetDatabase.LoadAssetAtPath<TimelineAsset>(p);
+                   if (tl != null) list.Add(tl); else missing.Add(p);
+               }
+               if (list.Count > 0) EdSpellTimelineExportUtil.ExportTimelines(list, false);
+               File.WriteAllText(ResultPath, missing.Count == 0 && list.Count > 0
+                   ? $"OK: exported {list.Count} timelines\n"
+                   : $"ERR: exported={list.Count}, missing=[{string.Join(", ", missing)}]\n");
+           }
+           catch (Exception ex) { File.WriteAllText(ResultPath, $"ERR: {ex}\n"); }
+       }
+   }
+   ```
 6. **Play Mode 运行态单位状态速查路径（`unit_runtime_state`，复用 Buff 调试工具与 GAS 调试器接口）**：
    - **工具位置与底层数据源**：`Assets/Editor/MCPTools/UnitRuntimeStateTool.cs`（`tz-unity` MCP `gas` 组），只读直连项目既有调试接口：
      - **Buff 调试窗口核心接口**（`程序/战斗/Buff调试` → `BuffRuntimeDebuggerWindow`）：`GameInstance.Instance.GetSystem<I_BuffService>()?.Diagnostics.FillSnapshots(...)`；
