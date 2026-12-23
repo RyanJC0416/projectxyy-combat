@@ -14,7 +14,11 @@ import urllib.request
 
 BRAIN_ROOT = os.path.expanduser("~/.gemini/antigravity/brain")
 SUMMARY_DB = os.path.expanduser("~/.gemini/antigravity/conversation_summaries.db")
-DEFAULT_WORKSPACE_MATCH = "WorkSpace_Ryan_Mac"
+
+
+def default_workspace_match() -> str:
+    base = os.path.basename(os.getcwd().rstrip("/\\"))
+    return base if base else "ProjectXYY"
 
 
 def fetch_conversations(project_id: str, workspace_match: str):
@@ -139,8 +143,9 @@ def extract_digest(conv_id: str, max_turns: int = 12):
 def main():
     ap = argparse.ArgumentParser(description="Scan ProjectXYY Antigravity conversations for memory sync.")
     ap.add_argument("--project-id", default=os.environ.get("ANTIGRAVITY_PROJECT_ID", ""))
-    ap.add_argument("--workspace-match", default=DEFAULT_WORKSPACE_MATCH)
+    ap.add_argument("--workspace-match", default=default_workspace_match(), help="Substring of workspace URI to match (defaults to current directory name)")
     ap.add_argument("--since", default="", help="Only include conversations updated on/after YYYY-MM-DD")
+    ap.add_argument("--max-turns", type=int, default=12, help="Sampled turns per conversation (use 20-30 for initial bootstrap)")
     ap.add_argument("--out-dir", default="", help="Optional directory to write markdown digest")
     ap.add_argument("--json", action="store_true", help="Print JSON output")
     args = ap.parse_args()
@@ -153,7 +158,7 @@ def main():
             continue
         if args.since and c["updated"][:10] < args.since:
             continue
-        n_turns, arts, turns = extract_digest(c["id"])
+        n_turns, arts, turns = extract_digest(c["id"], max_turns=args.max_turns)
         results.append({
             "id": c["id"],
             "short": c["id"][:8],

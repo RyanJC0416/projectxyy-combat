@@ -11,6 +11,28 @@ description: ProjectXYY 按需部门编排与 /swarm 作战技能（默认非常
 
 ---
 
+## 第零步：首次冷启动初始化（仅在尚无部门时执行一次）
+
+拉起部门前，先检查本机 `~/.gemini/projectxyy-studio/INDEX.md` 以及 `~/.gemini/projectxyy-studio/departments/*/MEMORY.md` 是否已存在：
+- **已存在部门记忆库**：**直接跳过本步**，进入第一步按需点将。
+- **不存在（无部门，例如新机器或首次使用）**：先执行一次性冷启动初始化，再继续处理本次需求：
+  1. **全量扫描当前工作区历史对话**：
+     ```bash
+     python3 ~/.gemini/config/plugins/projectxyy-combat/scripts/scan_convs.py \
+       --max-turns 20 \
+       --out-dir /tmp/xyy_mem_init
+     ```
+     （优先通过 `$ANTIGRAVITY_PROJECT_ID` 拉取，降级读本地 SQLite 并自动匹配当前工作区目录名，跨 Mac/Windows 通用；如工作区存在 `.workbuddy/memory/MEMORY.md` 一并纳入参考。）
+  2. **按真实内容重拆专注部门**：阅读 `/tmp/xyy_mem_init/unitymac_conv_digest.md`，**严禁盲按对话标题或 Pin 分组**——将同源分叉或混杂主题的长对话按日期/专题拆开，按「职责单一、工具链一致、零重叠」聚类出专注部门（ProjectXYY 典型参考 7 部门：`xyy-skill-gas` / `xyy-boss-ai` / `xyy-numeric` / `xyy-placement-qa` / `xyy-audio-narrative` / `xyy-combat-ux` / `xyy-mac-toolchain`，若当前机器仅有其中部分领域记录，只建真实存在的部门）。
+  3. **并行蒸馏持久化记忆与前置卡**：为每个部门并行蒸馏（过滤旧盘符与已关闭 CL 流水账，做跨部门口径对齐）并写入本机 `~/.gemini/projectxyy-studio/`（**严格隔离于 Perforce 与 Git 仓库之外**）：
+     - `departments/<dept-id>/MEMORY.md`（≤180 行：职责边界 / 拍板红线 / 资产表工具坐标 / 避坑清单 / 当前基线待办 / 回写约定）
+     - `agent-briefs/<dept-id>.md`（8~12 行前置摘要卡 + 4 步工作流）
+     - `INDEX.md`（部门注册表 + 共享工作区写锁矩阵 + 跨部门口径对齐记录）
+     - `swarm-playbook.md`（原生 `/swarm` Roster、CLI 替代链与 Worker Brief 模板）
+  4. 初始化落盘完成后，立刻续接第一步处理用户本次需求（之后所有会话都将跳过第零步）。
+
+---
+
 ## 第一步：加载总索引并精简点将
 
 1. 用 `read_file` 读取总索引：`~/.gemini/projectxyy-studio/INDEX.md`。

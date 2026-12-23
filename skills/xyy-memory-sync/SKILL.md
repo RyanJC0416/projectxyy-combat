@@ -5,6 +5,8 @@ description: ProjectXYY 部门记忆增量同步技能（默认非常态加载�
 
 # ProjectXYY 部门记忆增量同步工作流（`xyy-memory-sync`）
 
+> 若 `~/.gemini/projectxyy-studio/INDEX.md` 尚不存在（本机还未初始化过部门），请先按 `xyy-swarm` 技能的「第零步：首次冷启动初始化」完成全量扫描建部，再使用本技能做日常增量同步。
+
 ## 1. 扫描新增对话
 
 运行 SOP 插件内置扫描脚本，提取上次蒸馏日期以来的 `UnityMac` 新增对话与产物摘要（优先走 `ConversationService`，不可达时自动降级本地只读 SQLite）：
