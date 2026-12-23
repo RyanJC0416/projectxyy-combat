@@ -1,4 +1,4 @@
 {
   "name": "projectxyy-combat",
-  "description": "《逍遥游 / 凡尘劫》ProjectXYY 策划侧战斗与人文叙事 SOP：含十条铁律、凡尘劫叙事知识库只读接入与三套官方文风 skill 自动同步、Unity MCP 与导表/P4 交付工具包（内置 GitHub + 知识库双路自动同步）。"
+  "description": "《逍遥游 / 凡尘劫》ProjectXYY 策划侧战斗与人文叙事 SOP：含十条铁律、凡尘劫叙事知识库只读接入与三套官方文风 skill 自动同步、Unity MCP 与导表/P4 交付工具包，以及按需触发的 7 部门 Swarm 编排与记忆同步技能（默认非常态加载）。"
 }

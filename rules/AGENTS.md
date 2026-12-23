@@ -47,6 +47,7 @@
 | **P4 落盘** | 改前 `p4 fstat` 校验最新；中文路径用 `p4 -C utf8 -x args.txt <cmd>`，含 `@/#/%/*` 路径须转义（`@→%40`）；`p4 change -i` 带真 Tab 且保留 `Files:` 段；`p4 status` 限目录并过滤 Unity 顺带重序列化的无关 `.playable` |
 | **人文台词 / 叙事文本** | **遵循项目铁则第 13 条**：优先加载最新 `chi-wentao-narrative-style`（联动 `fanren-style` + `lieflat-less-ai-tone`，长会话写前 `--check`；未加载/版本不符时直读知识库规范正文与附录 A/B，读不到即停）；先查知识库 `Soul.md` 与 `01_实体库/`；对白单句 14～22 字（≤40 字）、动作在前情绪在后，交稿前自动自检只交终稿（超 50 字跑 `check_draft.py`）；解释性文本走 `06_工具知识/_写作规范.md` |
 | **所有人文起名工作** | **先查知识库既有谱系与策划表防重名防串味**（技能/招式/功法/Buff/法宝/丹药/器物/人物/怪物/地点/宗门/合集命名）；加载最新 `chi-wentao-narrative-style`（战斗起名细则见 `projectxyy-combat-sop` §7.3）；从修真机理与材质形制出发，严禁武侠换皮与 AI 空词；短注用古白话短句 |
+| **按需拉起 Swarm 部门** | **默认非常态加载，严禁日常对话主动启用**；仅当用户明确提出「需要 swarm 部门 / 拉起部门 / 按部门协作」或输入 `/xyy-swarm`、`/swarm` 时，才按需加载 `xyy-swarm` 技能并读取 `~/.gemini/projectxyy-studio/INDEX.md` 动态拉起对应部门（未输 `/swarm` 时用 `define_subagent` 带满血 MCP，输 `/swarm` 时走原生消息板 + CLI 桥接，共享工作区严格串行写锁）；增量刷新部门记忆走 `xyy-memory-sync` 技能 |
 
 ---
 
@@ -72,7 +73,10 @@
 - **战斗制作与交付 SOP**（行为树、技能拆分/新建、GE/Buff、Timeline、Excel 手术、交付检查）：
   - `~/.gemini/config/plugins/projectxyy-combat/skills/projectxyy-combat-sop/SKILL.md`
   - 完整原始手册与脚本源码参考：`~/.gemini/config/plugins/projectxyy-combat/skills/projectxyy-combat-sop/references/combat_agent_handoff.md`
-  - 现成工具脚本（直接复用，不要重写）：`~/.gemini/config/plugins/projectxyy-combat/scripts/`（含 `sync_sop.mjs`、`start_unity_mcp.sh`、`check_timeaction_pairs.py`、`check_excel_ooxml.py`、`check_excel_p4_diff.py`、`bt_layout.py`、`bt_json_tool.py`、`bt_outline.py`、`add_buff_rows_v3.py`）
+  - 现成工具脚本（直接复用，不要重写）：`~/.gemini/config/plugins/projectxyy-combat/scripts/`（含 `sync_sop.mjs`、`start_unity_mcp.sh`、`check_timeaction_pairs.py`、`check_excel_ooxml.py`、`check_excel_p4_diff.py`、`bt_layout.py`、`bt_json_tool.py`、`bt_outline.py`、`add_buff_rows_v3.py`、`scan_convs.py`）
+- **按需 Swarm 部门编排与记忆同步（默认非常态加载，仅用户明确要求时读取）**：
+  - 部门编排工作流：`~/.gemini/config/plugins/projectxyy-combat/skills/xyy-swarm/SKILL.md`（按需动态拉起 7 部门，记忆库独立存于本机 `~/.gemini/projectxyy-studio/`，不入 P4 与 Git）
+  - 部门记忆增量同步：`~/.gemini/config/plugins/projectxyy-combat/skills/xyy-memory-sync/SKILL.md`
 - **人文台词、起名工作与修真叙事文风 SOP（铁则第 13 条）**：
   - **三套官方文风 skill（由知识库 `manifest.json` 校验 SHA256 自动同步至全局 `~/.gemini/config/skills/`，严禁手改文件）**：
     - `chi-wentao-narrative-style`（主体母本，含 A/B 两轴蒸馏、知情账本、评分审校与 `scripts/check_draft.py`）
