@@ -67,8 +67,24 @@ description: ProjectXYY 按需部门编排与 /swarm 作战技能（默认非常
 2. 强制所有 Unity/策划表 Worker 使用 `workspace: "inherit"`（Perforce 巨型工程禁 `share`/`branch`）。
 3. 按 `swarm-playbook.md` §三模板装配每个 Worker 的 `brief`，**必须显式注入**：
    - 对应 `departments/<dept-id>/MEMORY.md` 绝对路径与 SOP 路径；
-   - CLI 替代工具链（`agy-fast --cli`、`~/.local/bin/xyy-export`、`~/.local/bin/xyy-submit info`、门禁三脚本、`bt_layout.py`、知识库 `curl --noproxy '*'`）；
-   - 明确约定：`tz-unity` MCP 写操作（`gas_*`/`bt_*`/`refresh_unity`/`read_console`）由拥有完整 MCP 的 **Coordinator 在 Board 上接单代理执行**。
+   - CLI / HTTP 替代工具链（`agy-fast --cli`、`~/.local/bin/xyy-export`、`~/.local/bin/xyy-submit info`、门禁三脚本、`bt_layout.py`、知识库 `curl --noproxy '*'`、`xyy_unity_mcp.py doctor --json`）；
+   - **本地 HTTP MCP 直调闭环**：当本机 `McpServer (0.3.0-mac-ai)` 在线（`GET http://127.0.0.1:47124/health` 返回 `unity_connected: true`）时，**Worker 在拿到 Coordinator 写锁后直接通过 `POST http://127.0.0.1:47124/mcp` 或 `xyy_unity_mcp.py` 自主完成 `bt_*`/`gas_*`/`timeline_export`/`mcp_verify_refresh`/`batch_execute` 全闭环**；仅当该 HTTP 端口不可用或需桌面 `cua-driver` 操控时才回退由 Coordinator 代理。
+
+---
+
+## 活跃 Swarm 期间 Coordinator 纯调度红线（Dispatcher-Only，抗 `/compact`）
+
+> 与 `rules/AGENTS.md` 第 11 条铁律 100% 对齐；`/compact` 上下文压缩后依然持续生效。
+
+1. **双态严格区分**：无活跃 Swarm 时保持默认非常态加载红线，绝不擅自拉起 Swarm；**一旦当前会话已存在活跃 Swarm**，Coordinator 自动锁定为 **Dispatcher-Only（纯调度与终审模式）**。
+2. **一律按归口派单（禁止主控下场编辑）**：
+   - 行为树 → `@boss-ai`；技能/GA/GE/Timeline → `@skill-gas`；数值/公式表 → `@numeric`；`XYY_Mac_Helper`/MCP/脚本/编译排障/插件规则 → `@toolchain`；台词/起名/音频 → `@audio-narr`；机制案/原型 → `@combat-ux`；只读代码链路审计/门禁验收 → `@qa-verifier`。
+3. **主控仅保留 4 项本职**：
+   - ① 最多 1 次只读查错/看状态用于精准路由；
+   - ② 拆单派发、写锁裁决与多部门并行编排；
+   - ③ 仅宿主可见/独占动作（`cua-driver` 桌面操控、向用户提问/对齐决策、维护 Swarm `plan.json`）；
+   - ④ 对部门结果把关汇总。
+4. **写前硬门禁**：活跃 Swarm 状态下，主控在调用任何业务资产/表/工具源码编辑工具前必须先自检——只要目标归属 7 部门之一且用户未明确点名“主控亲自改”，**必须停手改派对应 `@<dept>`**。
 
 ---
 
@@ -78,7 +94,7 @@ description: ProjectXYY 按需部门编排与 /swarm 作战技能（默认非常
 - **严格串行（总控持锁）**：
   1. 同一张 `.xlsx` 大/小表（如先 `xyy-skill-gas` 建行 → 释锁 → 再 `xyy-numeric` 校 22 公式列）；
   2. `GameplayTags` 三件套、`narrative_config.asset`、同一棵 NodeCanvas 行为树或同一对 `.playable`/`.asset`；
-  3. 全部写入完成后，由主控统一执行 `refresh_unity` + `read_console`、`xyy-export` / `BinTools`、三硬门禁（`check_excel_ooxml.py` + `check_excel_p4_diff.py` + `check_timeaction_pairs.py`）与 Pending CL 归集（**永不 `p4 submit`、不收 `data.bytes`**）。
+  3. 全部写入完成后，由持锁 Worker 或主控按门禁完成 `mcp_verify_refresh` / `refresh_unity` + `read_console`、`xyy-export` / `BinTools`、三硬门禁（`check_excel_ooxml.py` + `check_excel_p4_diff.py` + `check_timeaction_pairs.py`）与 Pending CL 归集，并由 `@qa-verifier` 独立终审（**永不 `p4 submit`、不收 `data.bytes`**）。
 
 ---
 
